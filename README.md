@@ -7,7 +7,7 @@ citeproc-js, the CSL styles, PDF.js and the fonts) keep them: see `vendor/` and 
 
 > **This repository, Clavis-Othello,** is the Clavis that Othello (DevGroup2313/Othello) builds in as its browser: all of
 > Clavis-Mac with its history, plus a news search that finds other outlets' reports of one event (`POST /v1/news`:
-> GDELT's 15-minute files kept on the computer (credited to The GDELT Project, https://www.gdeltproject.org/), GDELT's search with a time window, Wikipedia's daily Current events pages, and each outlet's own news sitemap as listed
+> GDELT's 15-minute files in English and in other languages, kept on the computer (credited to The GDELT Project, https://www.gdeltproject.org/), GDELT's search with a time window, Wikipedia's daily Current events pages, and each outlet's own news sitemap as listed
 > in its robots.txt) and the research window as a
 > module Othello imports (`platforms/desktop/research.py`). See HANDOFF.md, "Clavis-Othello".
 

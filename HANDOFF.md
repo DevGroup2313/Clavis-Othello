@@ -926,7 +926,7 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   minutes a file of the articles it saw (about a thousand rows, each with the address, outlet, time and page title;
   data.gdeltproject.org/gdeltv2/lastupdate.txt names the newest). Clavis downloads each new file, checks it against
   the checksum GDELT publishes, and keeps only the address, outlet, title and time of each article, in a small
-  file of its own (about 2 MB an hour); no article text. On first start it fills the last 24 hours, newest first, one
+  file of its own (about 2 MB an hour); no article text. On first start it fills the last 12 hours (Othello's default), newest first, one
   file at a time; it keeps 4 days. /v1/news searches this first, with no request to anyone, so it still answers when
   GDELT's search service refuses a shared address. A search needs most of its words (rounded up). Each distinct
   headline comes first and its copies (one agency story on many sites) after, with the count. GDELT's terms allow
@@ -935,6 +935,18 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   window starts before the files kept, the answer says so. Cost: about 4 MB downloaded per file, roughly 400 MB a day
   while the app is open. Live test from the build computer (22 December 2026): 4 files in 13 seconds, 4,067 articles;
   two real stories of that hour were each found at 20 outlets, while GDELT's search answered 429.
+- **Other languages** (service 4; `gdelt_files={"languages": "all"}`): GDELT also publishes translated files every 15
+  minutes (data.gdeltproject.org/gdeltv2/lastupdate-translation.txt): news in other languages, about 1,350 articles a
+  file from some 250 outlets. Their headlines stay in their own language, but GDELT lists the people, places and
+  organisations in each article in English. Clavis keeps those names with the headline and the language. An article
+  in another language is found when it shares at least two of the search's words, and most of them, with its
+  headline and names together, and at least one of the shared names is uncommon in those days (in no more than 3 in
+  100 of them), so "Russia" or "United States" alone never match. Each such find says its language and that it
+  matched on names. Live test (23 December 2026): 90 minutes of files in both sets gave 10,526 articles from 1,914
+  outlets in 51 languages, in an index of 6 MB; a story found at 77 outlets included Greek and French reports. Files
+  that GDELT's list names but that are not yet online (it runs ahead) are asked for again 20 minutes later. The kept
+  files are also a source of /v1/search ("gdelt_files"), asked first when they are kept. A plural's last s is
+  dropped on both sides of every match ("Iranians" meets "Iranian").
 - **Politeness**: one request to GDELT every 5.5 seconds (GDELT asks for one every 5); a 429 or 503 answer is
   waited out once, for the Retry-After time (5 to 30 seconds), then given up on. Clavis now names itself with a
   contact address, as Wikimedia's API rules ask: "Clavis/146 (https://github.com/DevGroup2313/Clavis-Othello; reads
@@ -949,6 +961,6 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   requests") there, because that computer's address is shared with many others (Wikimedia's own limiter said so in
   its headers); GDELT's files were read live and work. On your own computer, whose address is not shared, the search
   services should answer normally; that is still to be confirmed.
-- Tests: python3 -I tests/t_news.py (54 checks), tests/t_gdelt_files.py (26), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
+- Tests: python3 -I tests/t_news.py (54 checks), tests/t_gdelt_files.py (37), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
   all with no network. Commits carry [skip ci]: the workflow in .github/workflows builds and replaces the
   "Clavis for Mac" release, which is left for you to choose.
