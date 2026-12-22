@@ -920,7 +920,8 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   as [https://... (Reuters)]; an item that shares half or more of the event's words gives those outlets' reports, with
   the outlet's name, the day and the Wikipedia page that lists it. Like the other search indexes (GDELT, Hacker News),
   this public API is asked by its own rules (a named program with a contact address, requests in series, 429 waited
-  out) rather than through robots.txt, which is for pages.
+  out) rather than through robots.txt, which is for pages. A day already asked for is kept for 15 minutes, so several
+  searches about one event ask Wikipedia for each day once.
 - **Politeness**: one request to GDELT every 5.5 seconds (GDELT asks for one every 5); a 429 or 503 answer is
   waited out once, for the Retry-After time (5 to 30 seconds), then given up on. Clavis now names itself with a
   contact address, as Wikimedia's API rules ask: "Clavis/146 (https://github.com/DevGroup2313/Clavis-Othello; reads
@@ -934,6 +935,6 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
 - **Not checked live from the build computer**: GDELT and Wikipedia both answered 429 ("too many requests") to every
   request from that computer's shared network address, so the live answers have only been stood in for in the tests.
   Running the search from your own computer is the real check.
-- Tests: python3 -I tests/t_news.py (53 checks), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
+- Tests: python3 -I tests/t_news.py (54 checks), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
   all with no network. Commits carry [skip ci]: the workflow in .github/workflows builds and replaces the
   "Clavis for Mac" release, which is left for you to choose.

@@ -180,12 +180,17 @@ ok([r["url"] for r in wk] == ["https://wire2.example/iran-three-killed", "https:
 ok(wk[1]["outlet"] == "The Paper" and wk[0]["date"] == WIKI_DAY.strftime("%Y-%m-%d") and wk[0]["listed_at"].endswith(urllib.parse.quote(WIKI_TITLE)),
    "each find keeps the outlet's name, the day and the Wikipedia page that lists it")
 asked.clear()
+service.search_wiki_current_events("three Iranians killed", day(-3), day(0), 10)
+ok(not [u for u in asked if "wikipedia.org" in u], "a day already asked for is not asked for again within 15 minutes")
+service._wiki_days.clear()
+asked.clear()
 service.search_wiki_current_events("x y z", day(-30), day(0), 10)
 ok(len([u for u in asked if "wikipedia.org" in u]) == 7, "at most seven days are asked for")
 ok(service.search_wiki_current_events("x", None, None, 10) == [], "without a window, Wikipedia's pages are not asked for")
 
 # ---------------------------------------------------------------- news(): all together
 asked.clear()
+service._wiki_days.clear()
 got = service.news("US strike kills three Iranians", ["news.example", "index.example"], day(-3), day(0), "english", 10,
                    exclude=["www.bbc.co.uk"])
 sites = [r["site"] for r in got["results"]]
@@ -198,6 +203,7 @@ ok({"wire2.example", "paper.example"} <= set(sites), "Wikipedia's Current events
 ok(got["searched"] == ["gdelt", "wikipedia current events", "sitemap news.example", "sitemap index.example"] and got["problems"] == {},
    "the answer says what was searched")
 wiki["status"] = 429
+service._wiki_days.clear()
 got = service.news("US strike kills three Iranians", ["news.example"], day(-3), day(0))
 ok(got["problems"].get("wikipedia current events", "").startswith("HTTP 429") and got["results"], "when Wikipedia is busy, it is said, and the others still answer")
 wiki["status"] = None

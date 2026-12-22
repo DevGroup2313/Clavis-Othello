@@ -53,6 +53,8 @@ VERSION = "2"                # 2: /v1/news
 STATE: dict = {"browse": None, "agent": "Clavis", "server": None, "key": None}
 _last_hit: dict[str, float] = {}
 _robots: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
+_wiki_days: dict[str, tuple[float, str]] = {}   # Current events pages already asked for (15 minutes), so several
+                                                 # searches about one event ask Wikipedia for each day once
 _lock = threading.Lock()
 
 
@@ -612,11 +614,16 @@ def search_wiki_current_events(q: str, start, end, n: int, lang: str = "en") -> 
     out = []
     for d in days:
         title = f"Portal:Current_events/{d.year}_{d.strftime('%B')}_{d.day}"
-        data = _get_json(f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
-            {"action": "parse", "page": title, "prop": "wikitext", "format": "json", "formatversion": 2, "redirects": 1}))
-        wikitext = ((data.get("parse") or {}).get("wikitext")) or ""
-        if isinstance(wikitext, dict):       # the older answer shape: {"*": "..."}
-            wikitext = wikitext.get("*") or ""
+        cached = _wiki_days.get(lang + ":" + title)
+        if cached and time.time() - cached[0] < 900:
+            wikitext = cached[1]
+        else:
+            data = _get_json(f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+                {"action": "parse", "page": title, "prop": "wikitext", "format": "json", "formatversion": 2, "redirects": 1}))
+            wikitext = ((data.get("parse") or {}).get("wikitext")) or ""
+            if isinstance(wikitext, dict):       # the older answer shape: {"*": "..."}
+                wikitext = wikitext.get("*") or ""
+            _wiki_days[lang + ":" + title] = (time.time(), wikitext)
         page = f"https://{lang}.wikipedia.org/wiki/" + urllib.parse.quote(title)
         parents: list[str] = []
         for line in wikitext.splitlines():
