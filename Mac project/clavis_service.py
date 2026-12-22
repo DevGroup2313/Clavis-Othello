@@ -11,8 +11,9 @@ between requests to the same site, refuses addresses on the local network, and n
     POST /v1/news   {"q": "...", "from": "2026-12-20", "to": "2026-12-23", "sites": ["bbc.co.uk"], "exclude": [...],
                      "language": "english", "max": 20}
                     other outlets' reports of one event: GDELT's news index (one request every 5 seconds, as GDELT
-                    asks) and each named outlet's own news sitemap, the list a site publishes in its robots.txt
-                    for search engines. Only headlines, links and dates come back; pages are read one by one with
+                    asks), Wikipedia's daily Current events pages (each item names the outlets that reported it),
+                    and each named outlet's own news sitemap, the list a site publishes in its robots.txt for
+                    search engines. Only headlines, links and dates come back; pages are read one by one with
                     /v1/read, which honours robots.txt.
     POST /v1/read   {"url": "https://..."}
     POST /v1/browse {"url": "https://...", "capture": {"to": "http://127.0.0.1:PORT/...", "key": "...", "label": "..."}}
@@ -586,6 +587,56 @@ def search_sitemaps(q: str, sites: list[str], n: int, start=None, end=None) -> t
     return results[: n * 3], problems
 
 
+def _wiki_plain(text: str) -> str:
+    """Wikitext to plain words: [[Page|shown]] -> shown, [[Page]] -> Page, ''italic'' -> italic, links and templates out."""
+    text = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", text)
+    text = re.sub(r"\[https?://\S+(?:\s+([^\]]*))?\]", "", text)
+    text = re.sub(r"\{\{[^}]*\}\}|<ref[^>]*>.*?</ref>|<[^>]+>", "", text)
+    return " ".join(text.replace("\'\'\'", "").replace("\'\'", "").split())
+
+
+def search_wiki_current_events(q: str, start, end, n: int, lang: str = "en") -> list[dict]:
+    """Wikipedia's "Current events" pages, one a day (Portal:Current_events/2026_December_21): each item there names
+    the outlets that reported it, as [https://... (Reuters)]. An item that shares most of the event's words gives
+    those outlets' reports. At most seven days are asked for, one after another, with Clavis's honest name."""
+    s, e = _when(start), _when(end, end_of_day=True)
+    if not (s and e):
+        return []
+    e = min(e, datetime.now(timezone.utc))
+    want = _words(q)
+    need = max(1, round(len(want) * 0.5))
+    days, d = [], s.date()
+    while d <= e.date() and len(days) < 7:
+        days.append(d)
+        d += timedelta(days=1)
+    out = []
+    for d in days:
+        title = f"Portal:Current_events/{d.year}_{d.strftime('%B')}_{d.day}"
+        data = _get_json(f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "parse", "page": title, "prop": "wikitext", "format": "json", "formatversion": 2, "redirects": 1}))
+        wikitext = ((data.get("parse") or {}).get("wikitext")) or ""
+        if isinstance(wikitext, dict):       # the older answer shape: {"*": "..."}
+            wikitext = wikitext.get("*") or ""
+        page = f"https://{lang}.wikipedia.org/wiki/" + urllib.parse.quote(title)
+        parents: list[str] = []
+        for line in wikitext.splitlines():
+            m = re.match(r"^(\*+)\s*(.*)$", line)
+            if not m:
+                continue
+            depth, body = len(m[1]), m[2]
+            parents = parents[: depth - 1] + [""] * max(0, depth - 1 - len(parents))
+            links = re.findall(r"\[(https?://[^\s\]]+)\s+\(([^)\]]*)\)\]", body)
+            plain = _wiki_plain(body)
+            if links and len(want & _words(" ".join(parents + [plain]))) >= need:
+                for url, outlet in links:
+                    host = (urllib.parse.urlsplit(url).hostname or "").lower().removeprefix("www.")
+                    out.append({"source": "wikipedia current events", "title": plain[:300], "url": url, "site": host,
+                                "outlet": outlet.replace("\'\'", "").strip(), "date": d.isoformat(),
+                                "date_is": "the day Wikipedia's Current events lists it", "listed_at": page})
+            parents.append(plain)
+    return out[: n * 2]
+
+
 def _same_article(url: str) -> str:
     u = urllib.parse.urlsplit(url)
     keep = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if not re.match(r"(utm_|at_|cmp|ito|ns_)", k)]
@@ -599,7 +650,8 @@ def _site_in(host: str, sites: set[str]) -> bool:
 
 def news(q: str, sites: list[str] | None = None, start=None, end=None, language: str | None = None, n: int = 20,
          exclude: list[str] | None = None) -> dict:
-    """Other outlets' reports of one event: GDELT's index, then each named outlet's news sitemap."""
+    """Other outlets' reports of one event: GDELT's index, Wikipedia's Current events pages for the window's days,
+    then each named outlet's news sitemap."""
     q = " ".join(str(q or "").split())[:300]
     if not q:
         raise Refused("nothing to search for")
@@ -613,6 +665,13 @@ def news(q: str, sites: list[str] | None = None, start=None, end=None, language:
         problems["gdelt"] = f"HTTP {e.code}" + (" (busy: try again in a minute)" if e.code == 429 else "")
     except Exception as e:
         problems["gdelt"] = str(e)[:200]
+    if start and end:
+        try:
+            results += search_wiki_current_events(q, start, end, n)
+        except urllib.error.HTTPError as e:
+            problems["wikipedia current events"] = f"HTTP {e.code}" + (" (busy: try again in a minute)" if e.code == 429 else "")
+        except Exception as e:
+            problems["wikipedia current events"] = str(e)[:200]
     if sites:
         found, probs = search_sitemaps(q, sites, n, start, end)
         results += found
@@ -630,7 +689,8 @@ def news(q: str, sites: list[str] | None = None, start=None, end=None, language:
         r["site"] = (r.get("site") or host).lower().removeprefix("www.")
         out.append(r)
     return {"query": q, "results": out[: n * 2], "problems": problems,
-            "window": {"from": start, "to": end}, "searched": ["gdelt"] + [f"sitemap {s}" for s in (sites or [])[:12]]}
+            "window": {"from": start, "to": end},
+            "searched": ["gdelt"] + (["wikipedia current events"] if start and end else []) + [f"sitemap {s}" for s in (sites or [])[:12]]}
 
 
 def search(q: str, sources: list[str] | None = None, n: int = 10) -> dict:

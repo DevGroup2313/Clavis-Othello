@@ -65,6 +65,16 @@ GDELT = {"articles": [
     {"url": "https://news.example/world/iran-strike-three-killed", "title": "US strike kills three Iranians, officials say", "domain": "news.example", "seendate": gstamp(-1)},
     {"url": "https://local.example/n/1", "title": "", "domain": "local.example"},
 ]}
+WIKI_DAY = now + timedelta(days=-1)
+WIKI_TITLE = f"Portal:Current_events/{WIKI_DAY.year}_{WIKI_DAY.strftime('%B')}_{WIKI_DAY.day}"
+WIKITEXT = """{{Current events header|year=2026}}
+*[[2026 Iran–United States strikes]]
+**United States strike near the Iraqi border
+***A [[United States]] strike kills three [[Iran]]ian nationals near the border, officials say. [https://wire2.example/iran-three-killed (Wire Two)] [https://paper.example/world/strike (''The Paper'')]
+*[[Sport]]
+**A cup final ends in a draw. [https://sport.example/final (Sport Daily)]
+"""
+wiki = {"status": None}
 asked, gdelt_params, gdelt_answer = [], [], {"body": json.dumps(GDELT).encode()}
 
 class Resp:
@@ -85,6 +95,14 @@ def fake_get(url, accept, headers=None, limit=3_000_000):   # searches and sitem
     if url.startswith("https://api.gdeltproject.org/"):
         gdelt_params.append(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)))
         return gdelt_answer["body"]
+    if url.startswith("https://en.wikipedia.org/w/api.php?"):
+        if wiki["status"]:
+            raise urllib.error.HTTPError(url, wiki["status"], "Too Many Requests", {}, None)
+        p = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        assert p["action"] == "parse" and p["prop"] == "wikitext" and p["format"] == "json" and p["formatversion"] == "2", p
+        if p["page"] == WIKI_TITLE:
+            return json.dumps({"parse": {"title": WIKI_TITLE.replace("_", " "), "pageid": 1, "wikitext": WIKITEXT}}).encode()
+        return json.dumps({"error": {"code": "missingtitle", "info": "The page you specified doesn't exist."}}).encode()
     if url in FILES:
         return FILES[url]
     raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -150,7 +168,23 @@ ok("https://closed.example/news.xml" not in asked and not any("closed.example" i
 item = next(r for r in found if r["site"] == "news.example")
 ok(item["date_is"] == "published, by the outlet's news sitemap" and item["source"] == "news sitemap", "each find says where its date comes from")
 
-# ---------------------------------------------------------------- news(): both together
+# ---------------------------------------------------------------- Wikipedia's Current events pages
+ok(service._wiki_plain("A [[United States]] strike kills three [[Iran]]ian nationals [https://x.example/a (Wire)]")
+   == "A United States strike kills three Iranian nationals", "Wikipedia's markup becomes plain words")
+asked.clear()
+wk = service.search_wiki_current_events("US strike kills three Iranians", day(-3), day(0), 10)
+days_asked = [u for u in asked if "wikipedia.org" in u]
+ok(len(days_asked) == 4, "one Current events page is asked for each day of the window")
+ok([r["url"] for r in wk] == ["https://wire2.example/iran-three-killed", "https://paper.example/world/strike"],
+   "an item that matches gives the outlets it names; an item about something else gives none")
+ok(wk[1]["outlet"] == "The Paper" and wk[0]["date"] == WIKI_DAY.strftime("%Y-%m-%d") and wk[0]["listed_at"].endswith(urllib.parse.quote(WIKI_TITLE)),
+   "each find keeps the outlet's name, the day and the Wikipedia page that lists it")
+asked.clear()
+service.search_wiki_current_events("x y z", day(-30), day(0), 10)
+ok(len([u for u in asked if "wikipedia.org" in u]) == 7, "at most seven days are asked for")
+ok(service.search_wiki_current_events("x", None, None, 10) == [], "without a window, Wikipedia's pages are not asked for")
+
+# ---------------------------------------------------------------- news(): all together
 asked.clear()
 got = service.news("US strike kills three Iranians", ["news.example", "index.example"], day(-3), day(0), "english", 10,
                    exclude=["www.bbc.co.uk"])
@@ -160,7 +194,13 @@ ok(sites.count("wire.example") == 1, "the same article twice (once with tracking
 ok(sites.count("news.example") == 1, "an article found by GDELT and by the sitemap is kept once")
 ok("index.example" in sites, "the sitemap adds an article GDELT did not have")
 ok(all(r["title"] for r in got["results"]), "a result without a headline is left out")
-ok(got["searched"] == ["gdelt", "sitemap news.example", "sitemap index.example"] and got["problems"] == {}, "the answer says what was searched")
+ok({"wire2.example", "paper.example"} <= set(sites), "Wikipedia's Current events adds the outlets it names")
+ok(got["searched"] == ["gdelt", "wikipedia current events", "sitemap news.example", "sitemap index.example"] and got["problems"] == {},
+   "the answer says what was searched")
+wiki["status"] = 429
+got = service.news("US strike kills three Iranians", ["news.example"], day(-3), day(0))
+ok(got["problems"].get("wikipedia current events", "").startswith("HTTP 429") and got["results"], "when Wikipedia is busy, it is said, and the others still answer")
+wiki["status"] = None
 try:
     service.news("   "); ok(False, "an empty search is refused")
 except service.Refused:
