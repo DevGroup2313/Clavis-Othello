@@ -8,6 +8,12 @@ Clavis's own folder (readable by this computer's user alone). It honours each si
 between requests to the same site, refuses addresses on the local network, and names itself honestly.
 
     POST /v1/search {"q": "...", "sources": ["gdelt", "wikipedia", "hn", "marginalia"], "max": 10}
+    POST /v1/news   {"q": "...", "from": "2026-12-20", "to": "2026-12-23", "sites": ["bbc.co.uk"], "exclude": [...],
+                     "language": "english", "max": 20}
+                    other outlets' reports of one event: GDELT's news index (one request every 5 seconds, as GDELT
+                    asks) and each named outlet's own news sitemap, the list a site publishes in its robots.txt
+                    for search engines. Only headlines, links and dates come back; pages are read one by one with
+                    /v1/read, which honours robots.txt.
     POST /v1/read   {"url": "https://..."}
     POST /v1/browse {"url": "https://...", "capture": {"to": "http://127.0.0.1:PORT/...", "key": "...", "label": "..."}}
     GET  /v1/status
@@ -15,6 +21,8 @@ between requests to the same site, refuses addresses on the local network, and n
 
 from __future__ import annotations
 
+import gzip
+import io
 import ipaddress
 import json
 import os
@@ -28,6 +36,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -35,8 +45,10 @@ PORT = 42072                 # beside Clavis's own address (42071)
 MAX_PAGE = 5_000_000         # bytes read from one page at most
 MAX_TEXT = 200_000           # characters of main text handed over at most
 SAME_SITE_GAP = 2.0          # seconds between two requests to the same site
+HOST_GAP = {"api.gdeltproject.org": 5.5}   # GDELT asks for "one request every 5 seconds"
+MAX_SITEMAP = 10_000_000     # bytes of one sitemap at most
 TIMEOUT = 20
-VERSION = "1"
+VERSION = "2"                # 2: /v1/news
 STATE: dict = {"browse": None, "agent": "Clavis", "server": None, "key": None}
 _last_hit: dict[str, float] = {}
 _robots: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
@@ -47,10 +59,15 @@ class Refused(Exception):
     """The request is not allowed (robots.txt, a local address, a page that is not a web page)."""
 
 
+class SearchProblem(Exception):
+    """A search index answered, but not with results (for example GDELT's "keyword too short")."""
+
+
 # ------------------------------------------------------------------ fetching politely
 
 def user_agent() -> str:
-    return f"{STATE['agent']} (+https://github.com/DevGroup2313/clavis-mac; reads pages for a person)"
+    # contact details in the name, as Wikimedia's API rules ask of every program
+    return f"{STATE['agent']} (https://github.com/DevGroup2313/Clavis-Othello; reads pages for a person)"
 
 
 def _ssl_context():
@@ -78,9 +95,10 @@ def check_address(url: str) -> urllib.parse.SplitResult:
 
 
 def _wait_turn(host: str) -> None:
+    gap = HOST_GAP.get(host, SAME_SITE_GAP)
     with _lock:
-        wait = _last_hit.get(host, 0) + SAME_SITE_GAP - time.time()
-        _last_hit[host] = max(time.time(), _last_hit.get(host, 0) + SAME_SITE_GAP)
+        wait = _last_hit.get(host, 0) + gap - time.time()
+        _last_hit[host] = max(time.time(), _last_hit.get(host, 0) + gap)
     if wait > 0:
         time.sleep(wait)
 
@@ -103,6 +121,14 @@ def _open(url: str, accept: str, limit: int):
 
 
 def robots_allow(url: str) -> bool:
+    parser = robots_parser(url)
+    if parser is None:
+        return True
+    return parser.can_fetch("Clavis", url)
+
+
+def robots_parser(url: str):
+    """The site's robots.txt, read once an hour (None when the site could not be reached)."""
     u = urllib.parse.urlsplit(url)
     root = f"{u.scheme}://{u.netloc}"
     now = time.time()
@@ -122,10 +148,7 @@ def robots_allow(url: str) -> bool:
             parser = None                    # unreachable: decided below
         _robots[root] = (now, parser)
         cached = _robots[root]
-    parser = cached[1]
-    if parser is None:
-        return True
-    return parser.can_fetch("Clavis", url)
+    return cached[1]
 
 
 # ------------------------------------------------------------------ reading one page (no AI)
@@ -332,21 +355,80 @@ def read_page(url: str) -> dict:
 
 # ------------------------------------------------------------------ searching (the same open indexes as the page)
 
-def _get_json(url: str, headers: dict | None = None) -> dict:
+def _retry_after(e: urllib.error.HTTPError) -> float:
+    try:
+        return min(30.0, max(5.0, float(e.headers.get("Retry-After") or 6)))
+    except (TypeError, ValueError):
+        return 6.0   # no usable Retry-After: wait at least five seconds, as Wikimedia asks
+
+
+def _get(url: str, accept: str, headers: dict | None = None, limit: int = 3_000_000) -> bytes:
+    """One polite GET: the site's turn is awaited, every redirect is checked, and a "too many requests" (429) or
+    "busy" (503) answer is waited out once, for as long as the site asks (5 to 30 seconds), before one more try."""
     u = urllib.parse.urlsplit(url)
-    _wait_turn(u.netloc)
-    req = urllib.request.Request(url, headers={"User-Agent": user_agent(), "Accept": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:
-        return json.loads(r.read(3_000_000).decode("utf-8", "replace") or "{}")
+    for attempt in (1, 2):
+        _wait_turn(u.netloc)
+        req = urllib.request.Request(url, headers={"User-Agent": user_agent(), "Accept": accept, **(headers or {})})
+        opener = urllib.request.build_opener(_CheckedRedirects(), urllib.request.HTTPSHandler(context=_ssl_context()))
+        try:
+            with opener.open(req, timeout=TIMEOUT) as r:
+                return r.read(limit + 1)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and attempt == 1:
+                time.sleep(_retry_after(e))
+                continue
+            raise
+    raise SearchProblem("no answer")
+
+
+def _get_json(url: str, headers: dict | None = None) -> dict:
+    raw = _get(url, "application/json", headers).decode("utf-8", "replace").strip()
+    try:
+        return json.loads(raw or "{}")
+    except ValueError:
+        # GDELT answers a query it cannot run with a sentence, not JSON ("The specified phrase is too short")
+        raise SearchProblem(" ".join(re.sub(r"<[^>]+>", " ", raw).split())[:200] or "the index sent no results")
 
 
 def _strip(html: str) -> str:
     return " ".join(re.sub(r"<[^>]+>", " ", html or "").split())
 
 
-def search_gdelt(q: str, n: int) -> list[dict]:
-    d = _get_json("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(
-        {"query": q, "mode": "artlist", "format": "json", "sort": "hybridrel", "maxrecords": min(n, 75)}))
+def _when(value, end_of_day: bool = False) -> datetime | None:
+    """A date or time from Othello ("2026-12-21", "2026-12-21T13:27:25Z") or a sitemap, as UTC. A bare day used as
+    the end of a window means the end of that day."""
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", text):
+        try:
+            d = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+        return d + timedelta(days=1, seconds=-1) if end_of_day else d
+    for attempt in (text, text[:19]):
+        try:
+            d = datetime.fromisoformat(attempt)
+            return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def search_gdelt(q: str, n: int, start=None, end=None, language: str | None = None, sort: str = "hybridrel") -> list[dict]:
+    """GDELT's news index (the DOC 2.0 API). It covers the last three months; a window outside them is narrowed."""
+    query = q + (f" sourcelang:{re.sub(r'[^a-z]', '', str(language).lower())}" if language else "")
+    params = {"query": query, "mode": "artlist", "format": "json", "sort": sort, "maxrecords": max(1, min(int(n), 250))}
+    now = datetime.now(timezone.utc)
+    s, e = _when(start), _when(end, end_of_day=True)
+    if s or e:
+        s = max(s or now - timedelta(days=89), now - timedelta(days=89))
+        e = min(e or now, now)
+        if e <= s:
+            raise SearchProblem("the time window is empty or more than three months ago (GDELT keeps three months)")
+        params["startdatetime"] = s.strftime("%Y%m%d%H%M%S")
+        params["enddatetime"] = e.strftime("%Y%m%d%H%M%S")
+    d = _get_json("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(params))
     out = []
     for a in d.get("articles") or []:
         seen = a.get("seendate") or ""
@@ -381,6 +463,174 @@ def search_marginalia(q: str, n: int, key: str = "public") -> list[dict]:
 
 
 SOURCES = {"gdelt": search_gdelt, "wikipedia": search_wikipedia, "hn": search_hn, "marginalia": search_marginalia}
+
+# ------------------------------------------------------------------ news: other outlets' reports of one event
+
+NEWS_NS = "{http://www.google.com/schemas/sitemap-news/0.9}"
+STOP = set("the a an and or of to in on at for with from by as is are was were be been after before over under into "
+           "about says say said new news live latest update video watch how why what who when".split())
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[^\W\d_]{3,}|\d{2,}", str(text or "").lower()) if w not in STOP}
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _is_news_map(url: str) -> bool:
+    return "news" in urllib.parse.urlsplit(url).path.lower()
+
+
+def _sitemap_entries(url: str, depth: int = 0, since: datetime | None = None) -> list[dict]:
+    """The entries of one sitemap: an index leads to at most three of its newest news sitemaps (none last changed
+    before the window opened)."""
+    check_address(url)            # a robots.txt could name an address on this computer: never followed
+    if not robots_allow(url):
+        return []
+    data = _get(url, "application/xml, text/xml;q=0.9, */*;q=0.5", limit=MAX_SITEMAP)
+    if len(data) > MAX_SITEMAP:
+        raise SearchProblem("the news sitemap is too large to read")
+    if data[:2] == b"\x1f\x8b":
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:   # read in a bounded way: a small file can unpack to gigabytes
+            data = g.read(MAX_SITEMAP * 3 + 1)
+        if len(data) > MAX_SITEMAP * 3:
+            raise SearchProblem("the news sitemap is too large to read")
+    head = data[:4096].lower()
+    if b"<html" in head or b"<!doctype html" in head:
+        raise SearchProblem("the sitemap address sent a web page, not a sitemap")
+    if b"<!doctype" in head or b"<!entity" in head:
+        raise SearchProblem("the sitemap is not a plain sitemap")   # a sitemap never needs a DTD; none is expanded
+    root = ET.fromstring(data)
+    if _local(root.tag) == "sitemapindex":
+        if depth >= 1:
+            return []
+        kids = []
+        for sm in root:
+            loc = next((c.text for c in sm if _local(c.tag) == "loc"), None)
+            mod = next((c.text for c in sm if _local(c.tag) == "lastmod"), None)
+            if loc:
+                kids.append((_when(mod) or datetime.min.replace(tzinfo=timezone.utc), loc.strip()))
+        news = [k for k in kids if _is_news_map(k[1])] or kids
+        if since:
+            news = [k for k in news if k[0] == datetime.min.replace(tzinfo=timezone.utc) or k[0] >= since - timedelta(days=2)]
+        out = []
+        for _, loc in sorted(news, reverse=True)[:3]:
+            out += _sitemap_entries(loc, depth + 1, since)
+        return out
+    out = []
+    for item in root:
+        if _local(item.tag) != "url":
+            continue
+        loc = next((c.text for c in item if _local(c.tag) == "loc"), None)
+        title = date = None
+        for c in item.iter():
+            name = _local(c.tag)
+            if name == "title" and c.tag.startswith(NEWS_NS):
+                title = (c.text or "").strip()
+            elif name == "publication_date":
+                date = (c.text or "").strip()
+            elif name == "lastmod" and not date:
+                date = (c.text or "").strip()
+        if loc:
+            out.append({"url": loc.strip(), "title": title, "date": date})
+    return out
+
+
+def search_sitemaps(q: str, sites: list[str], n: int, start=None, end=None) -> tuple[list[dict], dict]:
+    """Each outlet's own news sitemap (the address its robots.txt gives search engines): the headlines that share most
+    of the query's words. Only outlets that publish one in robots.txt are searched; no address is guessed."""
+    want = _words(q)
+    need = max(1, round(len(want) * 0.6))
+    s, e = _when(start), _when(end, end_of_day=True)
+    results, problems = [], {}
+    for site in list(dict.fromkeys(sites or []))[:12]:
+        u = urllib.parse.urlsplit(site if "//" in site else "https://" + site)
+        host = (u.hostname or "").lower()
+        if not host or u.scheme not in ("http", "https"):
+            continue
+        root = f"{u.scheme}://{u.netloc}"
+        try:
+            check_address(root)
+            parser = robots_parser(root + "/")
+            maps = [m for m in (parser.site_maps() or []) if _is_news_map(m)][:3] if parser else []
+        except Refused as err:
+            problems[host] = str(err)
+            continue
+        if not maps:
+            problems[host] = "no news sitemap is listed in its robots.txt"
+            continue
+        entries, trouble = [], None
+        for m in maps:
+            try:
+                entries += _sitemap_entries(m, since=s)
+            except (Refused, SearchProblem) as err:
+                trouble = str(err)
+            except urllib.error.HTTPError as err:
+                trouble = f"HTTP {err.code}"
+            except (ET.ParseError, OSError, ValueError, EOFError) as err:
+                trouble = f"the news sitemap could not be read ({str(err)[:80]})"
+        if trouble and not entries:
+            problems[host] = trouble
+            continue
+        for x in entries:
+            if not x.get("title") or len(want & _words(x["title"])) < need:
+                continue
+            d = _when(x.get("date"))
+            if d and ((s and d < s - timedelta(hours=12)) or (e and d > e + timedelta(hours=12))):
+                continue
+            results.append({"source": "news sitemap", "title": x["title"], "url": x["url"], "site": host,
+                            "date": d.strftime("%Y-%m-%dT%H:%M:%SZ") if d else None,
+                            "date_is": "published, by the outlet's news sitemap"})
+    return results[: n * 3], problems
+
+
+def _same_article(url: str) -> str:
+    u = urllib.parse.urlsplit(url)
+    keep = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if not re.match(r"(utm_|at_|cmp|ito|ns_)", k)]
+    return (u.hostname or "").removeprefix("www.") + u.path.rstrip("/") + ("?" + urllib.parse.urlencode(keep) if keep else "")
+
+
+def _site_in(host: str, sites: set[str]) -> bool:
+    host = (host or "").lower().removeprefix("www.")
+    return any(host == s or host.endswith("." + s) for s in sites)
+
+
+def news(q: str, sites: list[str] | None = None, start=None, end=None, language: str | None = None, n: int = 20,
+         exclude: list[str] | None = None) -> dict:
+    """Other outlets' reports of one event: GDELT's index, then each named outlet's news sitemap."""
+    q = " ".join(str(q or "").split())[:300]
+    if not q:
+        raise Refused("nothing to search for")
+    n = max(1, min(int(n or 20), 100))
+    results, problems = [], {}
+    try:
+        for r in search_gdelt(q, n * 2, start, end, language):
+            r["date_is"] = "first seen by GDELT"
+            results.append(r)
+    except urllib.error.HTTPError as e:
+        problems["gdelt"] = f"HTTP {e.code}" + (" (busy: try again in a minute)" if e.code == 429 else "")
+    except Exception as e:
+        problems["gdelt"] = str(e)[:200]
+    if sites:
+        found, probs = search_sitemaps(q, sites, n, start, end)
+        results += found
+        problems.update({f"sitemap {k}": v for k, v in probs.items()})
+    leave = {str(x).lower().removeprefix("www.") for x in (exclude or []) if x}
+    seen, out = set(), []
+    for r in results:
+        if not r.get("url") or not r.get("title"):
+            continue
+        key = _same_article(r["url"])
+        host = urllib.parse.urlsplit(r["url"]).hostname or ""
+        if key in seen or _site_in(host, leave):
+            continue
+        seen.add(key)
+        r["site"] = (r.get("site") or host).lower().removeprefix("www.")
+        out.append(r)
+    return {"query": q, "results": out[: n * 2], "problems": problems,
+            "window": {"from": start, "to": end}, "searched": ["gdelt"] + [f"sitemap {s}" for s in (sites or [])[:12]]}
 
 
 def search(q: str, sources: list[str] | None = None, n: int = 10) -> dict:
@@ -432,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return self._send(403, {"error": "not allowed"})
         if self.path == "/v1/status":
-            return self._send(200, {"name": "Clavis", "service": VERSION, "abilities": ["search", "read", "browse"],
+            return self._send(200, {"name": "Clavis", "service": VERSION, "abilities": ["search", "news", "read", "browse"],
                                     "sources": sorted(SOURCES), "browse": STATE["browse"] is not None})
         self._send(404, {"error": "not found"})
 
@@ -447,6 +697,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/v1/search":
                 return self._send(200, search(body.get("q"), body.get("sources"), int(body.get("max") or 10)))
+            if self.path == "/v1/news":
+                return self._send(200, news(body.get("q"), body.get("sites"), body.get("from"), body.get("to"),
+                                            body.get("language"), int(body.get("max") or 20), body.get("exclude")))
             if self.path == "/v1/read":
                 return self._send(200, read_page(str(body.get("url") or "")))
             if self.path == "/v1/browse":

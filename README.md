@@ -5,6 +5,11 @@ citeproc-js, the CSL styles, PDF.js and the fonts) keep them: see `vendor/` and 
 
 # Clavis: the Offline Project's search engine
 
+> **This repository, Clavis-Othello,** is the Clavis that Othello (DevGroup2313/Othello) builds in as its browser: all of
+> Clavis-Mac with its history, plus a news search that finds other outlets' reports of one event (`POST /v1/news`:
+> GDELT with a time window, and each outlet's own news sitemap as listed in its robots.txt) and the research window as a
+> module Othello imports (`platforms/desktop/research.py`). See HANDOFF.md, "Clavis-Othello".
+
 A search engine in the family of Carpe Diem, The Forge, Ingenium and Inkwell, with no AI anywhere in it. Its seal is a
 gold key whose bow holds the family's four-pointed star, on an ivory face in a slim onyx bezel (onyx and gold by
 night), drawn in layers that stand at their own depths and move. Its keys are real keys standing on their own edge, as Inkwell's are,

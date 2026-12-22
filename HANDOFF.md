@@ -899,3 +899,34 @@ refused) and hands over its main text, details and cited links, keeping nothing;
 "Save to Othello" panel that sends only what the person selects, when they press Save. Tests: python3 -I tests/t_service.py
 (26 checks, no network). Not yet built on GitHub: the commit carries [skip ci] so the clavis-mac release is not replaced
 until you choose to build it (Actions, Build Clavis for Mac, Run workflow on that branch).
+
+## Clavis-Othello: the news search and the window Othello builds in (added 22 December 2026, branch claude/clavis-othello)
+
+DevGroup2313/Clavis-Othello is the Clavis that Othello builds in: all of Clavis-Mac, with its history, plus what
+Othello's searches need. Othello starts this service itself (one download, no separate Clavis app), so the
+research window for X and TikTok opens from Othello and its sign-ins stay in Othello's own browser storage.
+
+- **POST /v1/news** (service 2): other outlets' reports of one event, so that Othello's "extra sources" is no
+  longer empty. It asks GDELT's news index (DOC 2.0, ArtList, JSON) with the event's time window (startdatetime and
+  enddatetime; GDELT keeps three months, so an older window is refused and a wider one narrowed), and each named
+  outlet's own news sitemap: only a sitemap that the outlet's robots.txt lists, with "news" in its path, never a
+  guessed address. Headlines are kept when they share most of the event's words and fall inside the window (12 hours
+  either side). The same article found twice (or with tracking words in its address) is kept once, and outlets
+  already in the event are left out. Only headlines, links and dates come back; each page is then read with
+  /v1/read, which honours robots.txt.
+- **Politeness**: one request to GDELT every 5.5 seconds (GDELT asks for one every 5); a 429 or 503 answer is
+  waited out once, for the Retry-After time (5 to 30 seconds), then given up on. Clavis now names itself with a
+  contact address, as Wikimedia's API rules ask: "Clavis/146 (https://github.com/DevGroup2313/Clavis-Othello; reads
+  pages for a person)". It is a web page, never anyone's e-mail.
+- **Safety in the sitemaps**: every sitemap address is checked like any page (no address on this computer or the
+  local network), a sitemap with a DTD is refused unread (no entity tricks), a gzip is unpacked only up to a limit,
+  and a cookie page sent in place of a sitemap is reported as such (the same cause as Othello's old "not well-formed
+  (invalid token)" feed error).
+- **platforms/desktop/research.py**: the research window as a module Othello imports (Clavis's bar and the "Save to
+  Othello" panel, word for word the same as in app.py; tests/t_research.py fails if they ever differ).
+- **Not checked live from the build computer**: GDELT and Wikipedia both answered 429 ("too many requests") to every
+  request from that computer's shared network address, so the live answers have only been stood in for in the tests.
+  Running the search from your own computer is the real check.
+- Tests: python3 -I tests/t_news.py (45 checks), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
+  all with no network. Commits carry [skip ci]: the workflow in .github/workflows builds and replaces the
+  "Clavis for Mac" release, which is left for you to choose.
