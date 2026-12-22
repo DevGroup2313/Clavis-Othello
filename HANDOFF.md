@@ -922,6 +922,19 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   this public API is asked by its own rules (a named program with a contact address, requests in series, 429 waited
   out) rather than through robots.txt, which is for pages. A day already asked for is kept for 15 minutes, so several
   searches about one event ask Wikipedia for each day once.
+- **GDELT's 15-minute files** (service 3; Othello turns this on, Clavis's own app does not): GDELT publishes every 15
+  minutes a file of the articles it saw (about a thousand rows, each with the address, outlet, time and page title;
+  data.gdeltproject.org/gdeltv2/lastupdate.txt names the newest). Clavis downloads each new file, checks it against
+  the checksum GDELT publishes, and keeps only the address, outlet, title and time of each article, in a small
+  file of its own (about 2 MB an hour); no article text. On first start it fills the last 24 hours, newest first, one
+  file at a time; it keeps 4 days. /v1/news searches this first, with no request to anyone, so it still answers when
+  GDELT's search service refuses a shared address. A search needs most of its words (rounded up). Each distinct
+  headline comes first and its copies (one agency story on many sites) after, with the count. GDELT's terms allow
+  "unlimited and unrestricted use" with "a citation to the GDELT Project and a link" (gdeltproject.org/about.html), so
+  every result and every answer that uses them carries "The GDELT Project, https://www.gdeltproject.org/". When the
+  window starts before the files kept, the answer says so. Cost: about 4 MB downloaded per file, roughly 400 MB a day
+  while the app is open. Live test from the build computer (22 December 2026): 4 files in 13 seconds, 4,067 articles;
+  two real stories of that hour were each found at 20 outlets, while GDELT's search answered 429.
 - **Politeness**: one request to GDELT every 5.5 seconds (GDELT asks for one every 5); a 429 or 503 answer is
   waited out once, for the Retry-After time (5 to 30 seconds), then given up on. Clavis now names itself with a
   contact address, as Wikimedia's API rules ask: "Clavis/146 (https://github.com/DevGroup2313/Clavis-Othello; reads
@@ -932,9 +945,10 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
   (invalid token)" feed error).
 - **platforms/desktop/research.py**: the research window as a module Othello imports (Clavis's bar and the "Save to
   Othello" panel, word for word the same as in app.py; tests/t_research.py fails if they ever differ).
-- **Not checked live from the build computer**: GDELT and Wikipedia both answered 429 ("too many requests") to every
-  request from that computer's shared network address, so the live answers have only been stood in for in the tests.
-  Running the search from your own computer is the real check.
-- Tests: python3 -I tests/t_news.py (54 checks), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
+- **Checked live from the build computer**: GDELT's search and Wikipedia's API mostly answered 429 ("too many
+  requests") there, because that computer's address is shared with many others (Wikimedia's own limiter said so in
+  its headers); GDELT's files were read live and work. On your own computer, whose address is not shared, the search
+  services should answer normally; that is still to be confirmed.
+- Tests: python3 -I tests/t_news.py (54 checks), tests/t_gdelt_files.py (26), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
   all with no network. Commits carry [skip ci]: the workflow in .github/workflows builds and replaces the
   "Clavis for Mac" release, which is left for you to choose.

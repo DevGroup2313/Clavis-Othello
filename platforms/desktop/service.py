@@ -22,14 +22,19 @@ between requests to the same site, refuses addresses on the local network, and n
 
 from __future__ import annotations
 
+import contextlib
 import gzip
+import hashlib
+import html as htmllib
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
 import socket
+import sqlite3
 import ssl
 import threading
 import time
@@ -38,6 +43,7 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,11 +52,12 @@ PORT = 42072                 # beside Clavis's own address (42071)
 MAX_PAGE = 5_000_000         # bytes read from one page at most
 MAX_TEXT = 200_000           # characters of main text handed over at most
 SAME_SITE_GAP = 2.0          # seconds between two requests to the same site
-HOST_GAP = {"api.gdeltproject.org": 5.5}   # GDELT asks for "one request every 5 seconds"
+HOST_GAP = {"api.gdeltproject.org": 5.5,    # GDELT asks for "one request every 5 seconds"
+            "data.gdeltproject.org": 3.0}   # its 15-minute files: one download at a time, a little apart
 MAX_SITEMAP = 10_000_000     # bytes of one sitemap at most
 TIMEOUT = 20
-VERSION = "2"                # 2: /v1/news
-STATE: dict = {"browse": None, "agent": "Clavis", "server": None, "key": None}
+VERSION = "3"                # 2: /v1/news; 3: GDELT's 15-minute files
+STATE: dict = {"browse": None, "agent": "Clavis", "server": None, "key": None, "gdelt_files": None}
 _last_hit: dict[str, float] = {}
 _robots: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
 _wiki_days: dict[str, tuple[float, str]] = {}   # Current events pages already asked for (15 minutes), so several
@@ -471,7 +478,7 @@ SOURCES = {"gdelt": search_gdelt, "wikipedia": search_wikipedia, "hn": search_hn
 
 NEWS_NS = "{http://www.google.com/schemas/sitemap-news/0.9}"
 STOP = set("the a an and or of to in on at for with from by as is are was were be been after before over under into "
-           "about says say said new news live latest update video watch how why what who when".split())
+           "about says say said new news live latest update video watch how why what who when com www".split())
 
 
 def _words(text: str) -> set[str]:
@@ -545,7 +552,7 @@ def search_sitemaps(q: str, sites: list[str], n: int, start=None, end=None) -> t
     """Each outlet's own news sitemap (the address its robots.txt gives search engines): the headlines that share most
     of the query's words. Only outlets that publish one in robots.txt are searched; no address is guessed."""
     want = _words(q)
-    need = max(1, round(len(want) * 0.6))
+    need = max(1, math.ceil(len(want) * 0.6))
     s, e = _when(start), _when(end, end_of_day=True)
     results, problems = [], {}
     for site in list(dict.fromkeys(sites or []))[:12]:
@@ -606,7 +613,7 @@ def search_wiki_current_events(q: str, start, end, n: int, lang: str = "en") -> 
         return []
     e = min(e, datetime.now(timezone.utc))
     want = _words(q)
-    need = max(1, round(len(want) * 0.5))
+    need = max(1, math.ceil(len(want) * 0.5))
     days, d = [], s.date()
     while d <= e.date() and len(days) < 7:
         days.append(d)
@@ -655,15 +662,236 @@ def _site_in(host: str, sites: set[str]) -> bool:
     return any(host == s or host.endswith("." + s) for s in sites)
 
 
+# ------------------------------------------------------------------ GDELT's 15-minute files (Othello turns this on)
+# GDELT publishes, every 15 minutes, a file of the articles it saw (its Global Knowledge Graph): about a thousand rows,
+# each with the article's address, the outlet, the time and the page's title. Its terms allow "unlimited and
+# unrestricted use" with "a citation to the GDELT Project and a link" (gdeltproject.org/about.html), so every result
+# carries that credit. Clavis keeps only the address, outlet, time and title of each article, for a few days, in a
+# small file of its own, and searches it with no request to anyone. This needs no search service, so it works even
+# where GDELT's search answers "too many requests" to a shared address.
+
+GDELT_FILES = "https://data.gdeltproject.org/gdeltv2/"
+GDELT_CREDIT = "The GDELT Project, https://www.gdeltproject.org/"
+GDELT_MAX_ZIP = 40_000_000       # one 15-minute file is about 4 MB packed
+GDELT_MAX_TEXT = 250_000_000     # and about 15 MB unpacked: anything far larger is refused
+
+
+def _stamp(d: datetime) -> str:
+    return d.strftime("%Y%m%d%H%M%S")
+
+
+def _from_stamp(s: str) -> datetime:
+    return datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+
+
+def parse_gkg(data: bytes) -> list[tuple]:
+    """(address, outlet, title, time, words) for each article in one packed GKG file that has a title."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise SearchProblem("the GDELT file is not a zip file")
+    with z:
+        members = [i for i in z.infolist() if not i.is_dir()]
+        if len(members) != 1 or members[0].file_size > GDELT_MAX_TEXT:
+            raise SearchProblem("the GDELT file is not the expected single table")
+        out, total = [], 0
+        with z.open(members[0]) as fh:
+            for raw in io.TextIOWrapper(fh, encoding="utf-8", errors="replace", newline="\n"):
+                total += len(raw)
+                if total > GDELT_MAX_TEXT:          # the zip may say one size and hold another
+                    raise SearchProblem("the GDELT file unpacks to far more than expected")
+                cols = raw.rstrip("\r\n").split("\t")
+                if len(cols) < 27 or not re.fullmatch(r"\d{14}", cols[1]):
+                    continue
+                url = cols[4].strip()
+                if not url.startswith(("https://", "http://")) or len(url) > 2000:
+                    continue
+                m = re.search(r"<PAGE_TITLE>(.*?)</PAGE_TITLE>", cols[26])
+                title = " ".join(htmllib.unescape(m.group(1)).split())[:300] if m else ""
+                if not title:
+                    continue
+                site = (cols[3].strip().lower() or urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+                out.append((url, site[:200], title, _from_stamp(cols[1]).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            " ".join(sorted(_words(title)))))
+        return out
+
+
+class GdeltFiles:
+    """A local index of GDELT's 15-minute files: kept up to date while the app is open, back-filled a day at first,
+    files older than `keep_days` removed."""
+
+    def __init__(self, folder: str, keep_days: float = 4, backfill_hours: float = 24):
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, "gdelt-index.sqlite3")
+        self.keep_days, self.backfill_hours = keep_days, backfill_hours
+        self.stopping = threading.Event()
+        self.last_error: str | None = None
+        self._lock = threading.Lock()
+        with self._db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS files (stamp TEXT PRIMARY KEY, status TEXT NOT NULL, rows INTEGER, at TEXT);
+                CREATE TABLE IF NOT EXISTS articles (url TEXT PRIMARY KEY, site TEXT, title TEXT, seen TEXT, words TEXT);
+                CREATE INDEX IF NOT EXISTS articles_seen ON articles (seen);""")
+
+    @contextlib.contextmanager
+    def _db(self):
+        """A connection that commits when the block ends well and is always closed."""
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    # -- what GDELT has published
+    def latest(self) -> tuple[str, int | None, str | None]:
+        """The newest GKG file in lastupdate.txt: (stamp, size, md5)."""
+        text = _get(GDELT_FILES + "lastupdate.txt", "text/plain", limit=10_000).decode("utf-8", "replace")
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[2].endswith(".gkg.csv.zip"):
+                stamp = parts[2].rsplit("/", 1)[-1].split(".", 1)[0]
+                if re.fullmatch(r"\d{14}", stamp):
+                    return stamp, int(parts[0]) if parts[0].isdigit() else None, parts[1].lower()
+        raise SearchProblem("GDELT's list of new files did not name a GKG file")
+
+    def fetch(self, stamp: str, size: int | None = None, md5: str | None = None) -> int:
+        """Download one file, check it, keep its titles. Returns the number of articles kept."""
+        try:
+            data = _get(f"{GDELT_FILES}{stamp}.gkg.csv.zip", "application/zip", limit=GDELT_MAX_ZIP)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:                      # not published yet, or GDELT skipped that quarter hour
+                self._mark(stamp, "missing", 0)
+                return 0
+            raise
+        if len(data) > GDELT_MAX_ZIP:
+            raise SearchProblem("the GDELT file is larger than expected")
+        if md5 and hashlib.md5(data).hexdigest() != md5:
+            raise SearchProblem("the GDELT file does not match the checksum GDELT published")
+        rows = parse_gkg(data)
+        with self._lock, self._db() as db:
+            db.executemany("INSERT OR IGNORE INTO articles (url, site, title, seen, words) VALUES (?, ?, ?, ?, ?)", rows)
+        self._mark(stamp, "done", len(rows))
+        return len(rows)
+
+    def _mark(self, stamp: str, status: str, rows: int) -> None:
+        with self._lock, self._db() as db:
+            db.execute("INSERT OR REPLACE INTO files (stamp, status, rows, at) VALUES (?, ?, ?, ?)",
+                       (stamp, status, rows, _stamp(datetime.now(timezone.utc))))
+
+    def _have(self, stamp: str) -> bool:
+        with self._db() as db:
+            r = db.execute("SELECT status, at FROM files WHERE stamp = ?", (stamp,)).fetchone()
+        if not r:
+            return False
+        if r["status"] == "missing":   # asked again an hour later: GDELT is sometimes late
+            return datetime.now(timezone.utc) - _from_stamp(r["at"]) < timedelta(hours=1)
+        return True
+
+    def step(self, limit: int = 1000) -> int:
+        """One round: the newest file, then back-filling, newest first. Returns how many files were downloaded."""
+        stamp, size, md5 = self.latest()
+        newest = _from_stamp(stamp)
+        done = 0
+        if not self._have(stamp):
+            self.fetch(stamp, size, md5)
+            done += 1
+        t = newest - timedelta(minutes=15)
+        oldest = newest - timedelta(hours=self.backfill_hours)
+        while t > oldest and done < limit and not self.stopping.is_set():
+            st = _stamp(t)
+            if not self._have(st):
+                self.fetch(st)
+                done += 1
+            t -= timedelta(minutes=15)
+        self.prune()
+        return done
+
+    def prune(self) -> None:
+        cut = datetime.now(timezone.utc) - timedelta(days=self.keep_days)
+        with self._lock, self._db() as db:
+            db.execute("DELETE FROM articles WHERE seen < ?", (cut.strftime("%Y-%m-%dT%H:%M:%SZ"),))
+            db.execute("DELETE FROM files WHERE stamp < ?", (_stamp(cut),))
+
+    def run(self) -> None:
+        """Keep up while the app is open: a round every 15 minutes; after a problem, a pause of 5 minutes."""
+        while not self.stopping.is_set():
+            try:
+                self.step()
+                self.last_error = None
+                wait = 900 - (time.time() % 900) + 120     # just after GDELT's next file is due
+            except Exception as e:
+                self.last_error = str(e)[:200]
+                wait = 300
+            self.stopping.wait(wait)
+
+    def coverage(self) -> tuple[str | None, str | None, int]:
+        with self._db() as db:
+            r = db.execute("SELECT MIN(seen) AS a, MAX(seen) AS b, COUNT(*) AS n FROM articles").fetchone()
+        return r["a"], r["b"], r["n"]
+
+    def status(self) -> dict:
+        a, b, n = self.coverage()
+        with self._db() as db:
+            files = db.execute("SELECT COUNT(*) FROM files WHERE status = 'done'").fetchone()[0]
+        return {"articles": n, "files": files, "from": a, "to": b, "last_problem": self.last_error, "credit": GDELT_CREDIT}
+
+    def search(self, q: str, start=None, end=None, n: int = 20) -> list[dict]:
+        want = _words(q)
+        if not want:
+            return []
+        need = max(1, math.ceil(len(want) * 0.6))
+        now = datetime.now(timezone.utc)
+        s = _when(start) or now - timedelta(days=self.keep_days)
+        e = _when(end, end_of_day=True) or now
+        found = []
+        with self._db() as db:
+            for r in db.execute("SELECT url, site, title, seen, words FROM articles WHERE seen >= ? AND seen <= ?",
+                                (s.strftime("%Y-%m-%dT%H:%M:%SZ"), e.strftime("%Y-%m-%dT%H:%M:%SZ"))):
+                shared = len(want & set(r["words"].split()))
+                if shared >= need:
+                    found.append((shared, r["seen"], r))
+        found.sort(key=lambda x: (-x[0], x[1]))
+        # the same headline on many sites is usually one agency's story printed again: each distinct headline comes
+        # first, its copies after, and each find says how many other outlets carried the same headline
+        copies: dict[str, int] = {}
+        for _, _, r in found:
+            copies[r["title"].lower()] = copies.get(r["title"].lower(), 0) + 1
+        firsts, rest, seen_titles = [], [], set()
+        for item in found:
+            key = item[2]["title"].lower()
+            (rest if key in seen_titles else firsts).append(item)
+            seen_titles.add(key)
+        return [{"source": "gdelt files", "title": r["title"], "url": r["url"], "site": r["site"], "date": r["seen"],
+                 "date_is": "first seen by GDELT", "same_headline_elsewhere": copies[r["title"].lower()] - 1,
+                 "credit": GDELT_CREDIT} for _, _, r in (firsts + rest)[: n * 2]]
+
+    def stop(self) -> None:
+        self.stopping.set()
+
+
 def news(q: str, sites: list[str] | None = None, start=None, end=None, language: str | None = None, n: int = 20,
          exclude: list[str] | None = None) -> dict:
-    """Other outlets' reports of one event: GDELT's index, Wikipedia's Current events pages for the window's days,
-    then each named outlet's news sitemap."""
+    """Other outlets' reports of one event: GDELT's 15-minute files (when kept), GDELT's search, Wikipedia's Current
+    events pages for the window's days, then each named outlet's news sitemap."""
     q = " ".join(str(q or "").split())[:300]
     if not q:
         raise Refused("nothing to search for")
     n = max(1, min(int(n or 20), 100))
     results, problems = [], {}
+    files = STATE.get("gdelt_files")
+    if files is not None:
+        try:
+            results += files.search(q, start, end, n)
+            a, b, count = files.coverage()
+            s, e = _when(start), _when(end, end_of_day=True)
+            if not count:
+                problems["gdelt files"] = "still being downloaded: none kept yet"
+            elif s and a and s < _when(a) - timedelta(minutes=20):
+                problems["gdelt files"] = f"kept from {a[:16].replace('T', ' ')} UTC only; earlier days were not searched in them"
+        except Exception as e:
+            problems["gdelt files"] = str(e)[:200]
     try:
         for r in search_gdelt(q, n * 2, start, end, language):
             r["date_is"] = "first seen by GDELT"
@@ -697,7 +925,9 @@ def news(q: str, sites: list[str] | None = None, start=None, end=None, language:
         out.append(r)
     return {"query": q, "results": out[: n * 2], "problems": problems,
             "window": {"from": start, "to": end},
-            "searched": ["gdelt"] + (["wikipedia current events"] if start and end else []) + [f"sitemap {s}" for s in (sites or [])[:12]]}
+            "searched": (["gdelt files"] if files is not None else []) + ["gdelt"]
+                        + (["wikipedia current events"] if start and end else []) + [f"sitemap {s}" for s in (sites or [])[:12]],
+            "credit": GDELT_CREDIT if any(str(r.get("source", "")).startswith("gdelt") for r in out) else None}
 
 
 def search(q: str, sources: list[str] | None = None, n: int = 10) -> dict:
@@ -749,7 +979,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return self._send(403, {"error": "not allowed"})
         if self.path == "/v1/status":
+            files = STATE.get("gdelt_files")
             return self._send(200, {"name": "Clavis", "service": VERSION, "abilities": ["search", "news", "read", "browse"],
+                                    "gdelt_files": files.status() if files is not None else None,
                                     "sources": sorted(SOURCES), "browse": STATE["browse"] is not None})
         self._send(404, {"error": "not found"})
 
@@ -786,9 +1018,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
-def start(folder: str | None, agent: str = "Clavis", browse=None, port: int = PORT) -> dict | None:
-    """Start the service in the background and write service.json (address and key) for apps on this computer."""
+def start(folder: str | None, agent: str = "Clavis", browse=None, port: int = PORT, gdelt_files: dict | None = None) -> dict | None:
+    """Start the service in the background and write service.json (address and key) for apps on this computer.
+    With gdelt_files ({"keep_days": 4, "backfill_hours": 24}) and a folder, GDELT's 15-minute files are kept up to
+    date in the background (Othello turns this on; Clavis's own app does not)."""
     STATE.update(agent=agent, browse=browse, key=secrets.token_urlsafe(32))
+    if gdelt_files is not None and folder:
+        files = GdeltFiles(os.path.join(folder, "gdelt"), **gdelt_files)
+        STATE["gdelt_files"] = files
+        threading.Thread(target=files.run, name="clavis-gdelt-files", daemon=True).start()
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
@@ -810,6 +1048,10 @@ def start(folder: str | None, agent: str = "Clavis", browse=None, port: int = PO
 
 
 def stop() -> None:
+    files = STATE.get("gdelt_files")
+    if files is not None:
+        files.stop()
+        STATE["gdelt_files"] = None
     server = STATE.get("server")
     if server:
         server.shutdown()

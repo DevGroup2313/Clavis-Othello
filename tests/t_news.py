@@ -132,7 +132,7 @@ p = gdelt_params[-1]
 ok(p["mode"] == "artlist" and p["format"] == "json" and p["maxrecords"] == "20", "GDELT is asked for a list of articles as JSON")
 ok(p["query"] == "US strike Iran sourcelang:english", "the language is asked for with GDELT's sourcelang:")
 ok(p["startdatetime"] == (now - timedelta(days=2)).strftime("%Y%m%d") + "000000", "the window starts at the start of the first day")
-ok(p["enddatetime"] <= now.strftime("%Y%m%d%H%M%S"), "the window never ends in the future")
+ok(p["enddatetime"] <= datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"), "the window never ends in the future")
 ok(res[1]["date"] and res[1]["date"].endswith("Z") and res[1]["date_is"] == "first seen by GDELT", "GDELT's date is said to be when GDELT first saw it")
 service.search_gdelt("US strike Iran", 900)
 ok(gdelt_params[-1]["maxrecords"] == "250" and "startdatetime" not in gdelt_params[-1], "at most 250 records; no window means GDELT's own")
@@ -257,7 +257,7 @@ def call(path, body=None):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
 code, st = call("/v1/status")
-ok(code == 200 and "news" in st["abilities"] and st["service"] == "2", "the status lists the news search (service 2)")
+ok(code == 200 and "news" in st["abilities"] and int(st["service"]) >= 2, "the status lists the news search (service 2 or later)")
 code, body = call("/v1/news", {"q": "US strike kills three Iranians", "from": day(-3), "to": day(0), "sites": ["news.example"],
                                "exclude": ["bbc.co.uk"], "max": 5})
 ok(code == 200 and body["results"] and all(r["site"] != "bbc.co.uk" for r in body["results"]), "POST /v1/news answers")
