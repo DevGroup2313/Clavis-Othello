@@ -98,12 +98,18 @@ def search(platform, words) -> dict:
     return {"platform": platform, "url": c.search(urllib.parse.quote(words)), "words": words}
 
 
+NO_TITLE = {"log in", "login", "sign in", "sign up", "log in or sign up", "just a moment", "security check", "page not found"}
+
+
 def clean_title(title: str, endings=()) -> str:
     """The page's own title without a count of notices in front, or the platform's name behind."""
     t = re.sub(r"^\(\d+\+?\)\s+", "", " ".join(str(title or "").split()))
     for e in endings:
         if t.endswith(e):
             t = t[:-len(e)].strip()
+    # a page that asks for a sign-in, or shows its own name only, says nothing of the post
+    if t.lower().rstrip(".!") in NO_TITLE or t.lower() in {e.strip(" |-/").lower() for e in endings}:
+        return ""
     return t[:500]
 
 
