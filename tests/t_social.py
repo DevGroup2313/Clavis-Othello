@@ -64,7 +64,8 @@ ok(p["words_are"] == "post" and p["learned"]["selected"] == "person" and p["sele
 ok(S.post("https://x.com/jack/status/20", "", "I disagree", says(X))["words_are"] is None, "words that are not in the post are not credited to its author")
 V = "https://www.tiktok.com/@a/video/6718335390845095173"
 ok([S.post(V, t)["title"] for t in ("Log in | TikTok", "TikTok", "Security Check", "Log in to the harbour | TikTok")] == ["", "", "", "Log in to the harbour"]
-   and "title" not in S.post(V, "Log in | TikTok")["learned"], "a page that only asks for a sign-in gives no title")
+   and "title" not in S.post(V, "Log in | TikTok")["learned"]
+   and S.post("https://youtu.be/jNQXAC9IVRw", " - YouTube")["title"] == "", "a page that only asks for a sign-in gives no title")
 p = S.post("https://youtu.be/jNQXAC9IVRw", "(1) Something - YouTube", "", says({"title": "Me at the zoo", "author_name": "jawed", "author_url": "https://www.youtube.com/@jawed"}))
 ok((p["author"], p["title"], p["learned"]["author"]) == ("jawed", "Me at the zoo", "embed"), "YouTube's embed gives the author and the title")
 p = S.post("https://www.tiktok.com/@a/video/6718335390845095173", "Dog | TikTok", "", says({"version": "1.0"}))

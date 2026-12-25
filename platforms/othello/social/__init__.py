@@ -108,7 +108,7 @@ def clean_title(title: str, endings=()) -> str:
         if t.endswith(e):
             t = t[:-len(e)].strip()
     # a page that asks for a sign-in, or shows its own name only, says nothing of the post
-    if t.lower().rstrip(".!") in NO_TITLE or t.lower() in {e.strip(" |-/").lower() for e in endings}:
+    if t.lower().rstrip(".!") in NO_TITLE or t.strip(" |-/").lower() in {e.strip(" |-/").lower() for e in endings}:
         return ""
     return t[:500]
 
