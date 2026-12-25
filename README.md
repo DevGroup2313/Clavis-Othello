@@ -10,6 +10,12 @@ citeproc-js, the CSL styles, PDF.js and the fonts) keep them: see `vendor/` and 
 > GDELT's 15-minute files in English and in other languages, kept on the computer (credited to The GDELT Project, https://www.gdeltproject.org/), GDELT's search with a time window, Wikipedia's daily Current events pages, and each outlet's own news sitemap as listed
 > in its robots.txt) and the research window as a
 > module Othello imports (`platforms/desktop/research.py`). See HANDOFF.md, "Clavis-Othello".
+>
+> Since 25 December 2026 it is an app of its own as well, **Clavis Othello** (`platforms/othello/clavis_othello.py`). Othello
+> starts it as a separate program and shows it in its Clavis tab; it also opens by itself, with its own window. Its web
+> search orders results by relevance (`src/rank.js`) and needs no key; a Brave Search key is optional. The popularity of
+> sites comes from The Majestic Million (https://majestic.com/reports/majestic-million), CC BY 3.0, and official sites from
+> Wikidata (CC0). See HANDOFF.md, "Clavis Othello, the app".
 
 A search engine in the family of Carpe Diem, The Forge, Ingenium and Inkwell, with no AI anywhere in it. Its seal is a
 gold key whose bow holds the family's four-pointed star, on an ivory face in a slim onyx bezel (onyx and gold by

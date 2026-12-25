@@ -108,7 +108,7 @@ def call(path, body=None, key=info["key"], extra=None):
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
-ok(call("/v1/status")[0] == 200 and call("/v1/status")[1]["abilities"] == ["search", "news", "read", "browse"], "the status answers with the key")
+ok(call("/v1/status")[0] == 200 and call("/v1/status")[1]["abilities"] == ["search", "news", "read", "browse", "open"], "the status answers with the key")
 ok(call("/v1/status", key="wrong")[0] == 403, "a wrong key is refused")
 ok(call("/v1/status", extra={"Origin": "https://evil.example"})[0] == 403, "a web page (it sends an Origin) is refused")
 ok(call("/v1/read", {"url": "http://127.0.0.1/"})[0] in (200, 422), "reading answers")

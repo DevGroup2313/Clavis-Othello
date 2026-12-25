@@ -209,6 +209,7 @@ const ROUTES = [
   [/wikipedia\.org\/api\/rest_v1\/page\/summary\//, u => wikiSummary(u)],
   [/wikidata\.org\/w\/api\.php/, u => wikidata(u)],
   [/api2\.marginalia-search\.com\/search/, () => marginalia()],
+  [/api\.mwmbl\.org\//, () => [{ url: 'https://www.lanternguild.example/', title: [{ value: 'The ', is_bold: false }, { value: 'Lantern', is_bold: true }, { value: ' Guild' }], extract: [{ value: 'Makers of lanterns and their history.', is_bold: false }] }]],
   [/api\.duckduckgo\.com\//, () => fx('ddg')],
   [/openlibrary\.org\/search\.json/, () => fx('openlibrary')],
   [/archive\.org\/advancedsearch\.php/, () => fx('archive')],

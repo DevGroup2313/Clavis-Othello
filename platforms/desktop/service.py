@@ -17,6 +17,9 @@ between requests to the same site, refuses addresses on the local network, and n
                     /v1/read, which honours robots.txt.
     POST /v1/read   {"url": "https://..."}
     POST /v1/browse {"url": "https://...", "capture": {"to": "http://127.0.0.1:PORT/...", "key": "...", "label": "..."}}
+    POST /v1/open   {"url": "https://..."}
+                    a link another app wants opened here. The answer is the address to show: checked to be a web page,
+                    not on this computer or its network, and without its tracking marks.
     GET  /v1/status
 """
 
@@ -56,7 +59,8 @@ HOST_GAP = {"api.gdeltproject.org": 5.5,    # GDELT asks for "one request every 
             "data.gdeltproject.org": 3.0}   # its 15-minute files: one download at a time, a little apart
 MAX_SITEMAP = 10_000_000     # bytes of one sitemap at most
 TIMEOUT = 20
-VERSION = "4"                # 2: /v1/news; 3: GDELT's 15-minute files; 4: other languages, "gdelt files" in /v1/search
+VERSION = "5"                # 2: /v1/news; 3: GDELT's 15-minute files; 4: other languages, "gdelt files" in /v1/search;
+                             # 5: /v1/open (an app hands over a link to open), and a key the calling app may choose
 STATE: dict = {"browse": None, "agent": "Clavis", "server": None, "key": None, "gdelt_files": None}
 _last_hit: dict[str, float] = {}
 _robots: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
@@ -1066,7 +1070,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "not allowed"})
         if self.path == "/v1/status":
             files = STATE.get("gdelt_files")
-            return self._send(200, {"name": "Clavis", "service": VERSION, "abilities": ["search", "news", "read", "browse"],
+            return self._send(200, {"name": "Clavis", "service": VERSION, "abilities": ["search", "news", "read", "browse", "open"],
                                     "gdelt_files": files.status() if files is not None else None,
                                     "sources": sorted(SOURCES), "browse": STATE["browse"] is not None})
         self._send(404, {"error": "not found"})
@@ -1087,6 +1091,8 @@ class Handler(BaseHTTPRequestHandler):
                                             body.get("language"), int(body.get("max") or 20), body.get("exclude")))
             if self.path == "/v1/read":
                 return self._send(200, read_page(str(body.get("url") or "")))
+            if self.path == "/v1/open":
+                return self._send(200, open_link(body.get("url")))
             if self.path == "/v1/browse":
                 if STATE["browse"] is None:
                     return self._send(409, {"error": "Clavis's window is not open, so it cannot browse"})
@@ -1104,11 +1110,37 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
-def start(folder: str | None, agent: str = "Clavis", browse=None, port: int = PORT, gdelt_files: dict | None = None) -> dict | None:
+TRACKING = re.compile(r"^(utm_\w+|gclid|fbclid|dclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|igshid|yclid|_hsenc|_hsmi|vero_id)$", re.I)
+
+
+def open_link(url: str) -> dict:
+    """The address to show for a link another app hands over: a public web page only, its tracking marks taken off.
+    Nothing is fetched here: the browser view opens the page itself, as for any link a person presses."""
+    url = str(url or "").strip()
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or len(url) > 8192:
+        raise Refused("only web pages can be opened")
+    if parts.username or parts.password:
+        raise Refused("an address with a name or password in it is not opened")
+    host = parts.hostname.lower().rstrip(".")
+    local = host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa"))
+    try:
+        local = local or not ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    if local:
+        raise Refused("addresses on this computer or its network are not opened")
+    kept = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if not TRACKING.match(k)]
+    query = parts.query if len(kept) == len(urllib.parse.parse_qsl(parts.query, keep_blank_values=True)) else urllib.parse.urlencode(kept)
+    return {"url": urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment)), "site": host.removeprefix("www.")}
+
+
+def start(folder: str | None, agent: str = "Clavis", browse=None, port: int = PORT, gdelt_files: dict | None = None,
+          key: str | None = None) -> dict | None:
     """Start the service in the background and write service.json (address and key) for apps on this computer.
     With gdelt_files ({"keep_days": 4, "backfill_hours": 12, "languages": "all"}) and a folder, GDELT's 15-minute files are kept up to
     date in the background (Othello turns this on; Clavis's own app does not)."""
-    STATE.update(agent=agent, browse=browse, key=secrets.token_urlsafe(32))
+    STATE.update(agent=agent, browse=browse, key=key or secrets.token_urlsafe(32))
     if gdelt_files is not None and folder:
         files = GdeltFiles(os.path.join(folder, "gdelt"), **gdelt_files)
         STATE["gdelt_files"] = files

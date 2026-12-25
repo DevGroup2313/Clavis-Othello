@@ -8,14 +8,14 @@ var LV=window.LV,T=LV.T,Q=LV.search={};
 
 Q.TABS={
   everyday:[
-    {id:"all",name:["All","Tout"],ico:"✦",src:["wikipedia","marginalia"],extras:true},
-    {id:"web",name:["Web","Web"],ico:"🌐",src:["marginalia","wikipedia","ddg"]},
+    {id:"all",name:["All","Tout"],ico:"✦",src:["wikipedia","official","mwmbl","marginalia"],extras:true},
+    {id:"web",name:["Web","Web"],ico:"🌐",src:["official","mwmbl","marginalia","wikipedia","ddg"]},
     {id:"wikipedia",name:["Encyclopaedia","Encyclopédie"],ico:"📖",src:["wikipedia"]},
     {id:"images",name:["Images","Images"],ico:"🖼",src:["openverse","commons"],layout:"images",n:20},
     {id:"videos",name:["Videos","Vidéos"],ico:"🎬",src:["peertube","archivevideo","commonsvideo"],layout:"videos",n:12},
     {id:"books",name:["Books","Livres"],ico:"📚",src:["openlibrary"]},
     {id:"places",name:["Places","Lieux"],ico:"📍",src:["osm","photon"],layout:"places",n:8,single:true},
-    {id:"news",name:["News","Actualités"],ico:"📰",src:["gdelt","hn"]},
+    {id:"news",name:["News","Actualités"],ico:"📰",src:["reports","gdelt","hn"]},
     {id:"qa",name:["Q&A","Q&R"],ico:"💬",src:["stackexchange"]},
     {id:"code",name:["Code","Code"],ico:"⌨",src:["github"]},
     {id:"dictionary",name:["Dictionary","Dictionnaire"],ico:"🔤",src:["wiktionary"],layout:"dictionary",single:true},
@@ -25,11 +25,11 @@ Q.TABS={
      for browsing". Browse searches the whole web as Google and DuckDuckGo do (Brave Search and her own SearXNG, with the open indexes beside
      them), ten at a time, and an address typed in it opens the page itself (src/ui.js UI.submit). */
   browse:[
-    {id:"all",name:["All","Tout"],ico:"✦",src:["brave","searxng","wikipedia","marginalia"],extras:true,web:true},
-    {id:"web",name:["Web","Web"],ico:"🌐",src:["brave","searxng","marginalia","wikipedia","ddg"],web:true},
+    {id:"all",name:["All","Tout"],ico:"✦",src:["brave","searxng","wikipedia","official","mwmbl","marginalia"],extras:true,web:true},
+    {id:"web",name:["Web","Web"],ico:"🌐",src:["brave","searxng","official","mwmbl","marginalia","wikipedia","ddg"],web:true},
     {id:"images",name:["Images","Images"],ico:"🖼",src:["openverse","commons"],layout:"images",n:20},
     {id:"videos",name:["Videos","Vidéos"],ico:"🎬",src:["peertube","archivevideo","commonsvideo"],layout:"videos",n:12},
-    {id:"news",name:["News","Actualités"],ico:"📰",src:["gdelt","hn"]},
+    {id:"news",name:["News","Actualités"],ico:"📰",src:["reports","gdelt","hn"]},
     {id:"places",name:["Places","Lieux"],ico:"📍",src:["osm","photon"],layout:"places",n:8,single:true},
     {id:"library",name:["Your library","Votre bibliothèque"],ico:"⌂",src:[],layout:"library"}],
   scholarly:[
@@ -55,6 +55,8 @@ function ask(mode,src,q,f,page,n){var key=LV.cache.key(["r",mode,src,q,f||{},pag
     if(hit&&(Date.now()-hit.at<FRESH||!LV.online()))return Object.assign({cached:true,at:hit.at},hit.data);
     if(!LV.online()){var e=new Error("offline");e.offline=true;throw e;}
     return run().catch(function(e){if(hit)return Object.assign({cached:true,stale:true,at:hit.at},hit.data);throw e;});});}
+/* Clavis Othello: the free indexes are asked for twenty, so that the order (rank.js) has enough to choose ten from */
+var POOL={wikipedia:20,marginalia:20};
 function slim(x){var o={};for(var k in x)if(k!=="score"&&k!=="rel"&&k!=="relT")o[k]=x[k];return o;}
 Q.ask=ask;
 
@@ -70,8 +72,9 @@ Q.more=function(st,onStep){if(st.busy)return st.busy;var page=st.batches+1,n=st.
   live.forEach(function(s){st.status[s]={state:"wait",n:st.status[s]?st.status[s].n:0};});if(onStep)onStep(st);
   var f=Object.assign({},st.f);if(st.tab.type&&!f.type)f.type=st.tab.type;
   st.busy=Promise.all(live.map(function(s){var t0=Date.now();
-    return ask(st.mode,s,st.q,f,page,n).then(function(r){var got=(r.items||[]).length;st.status[s]={state:r.cached?"kept":got?"ok":"none",n:(st.status[s].n||0)+got,ms:Date.now()-t0,at:r.at};
-      if(r.total!=null)st.totals[s]=r.total;if(!got&&!r.gap)st.done[s]=true;if(r.total!=null&&page*n>=r.total)st.done[s]=true;
+    var many=st.mode!=="scholarly"&&!st.tab.n&&(st.tab.id==="all"||st.tab.id==="web")&&POOL[s]>n?POOL[s]:n;
+    return ask(st.mode,s,st.q,f,page,many).then(function(r){var got=(r.items||[]).length;st.status[s]={state:r.cached?"kept":got?"ok":"none",n:(st.status[s].n||0)+got,ms:Date.now()-t0,at:r.at};
+      if(r.total!=null)st.totals[s]=r.total;if(!got&&!r.gap)st.done[s]=true;if(r.total!=null&&page*many>=r.total)st.done[s]=true;
       if(r.suggestion&&!st.suggestion)st.suggestion=r.suggestion;if(r.answer)st.extras.ddg=r.answer;if(r.dict)st.extras.dict=r.dict;if(r.cached)st.cachedAt=Math.max(st.cachedAt,r.at||0);
       if(onStep)onStep(st);return {src:s,items:r.items||[]};},
     function(e){st.status[s]={state:"err",n:st.status[s].n||0,err:e&&e.offline?T("no connection","pas de connexion"):(e&&e.message)||String(e)};st.done[s]=true;if(e&&e.offline)st.offline=true;if(onStep)onStep(st);return {src:s,items:[]};});}))
@@ -80,21 +83,17 @@ Q.more=function(st,onStep){if(st.busy)return st.busy;var page=st.batches+1,n=st.
     else added=mergeWeb(lists,st);
     added.forEach(function(x){x.batch=page;});st.items=st.items.concat(added);st.busy=null;return st;});
   return st.busy;};
-/* the web's lists joined by reciprocal rank: an address seen by two sources counts for both, and Wikipedia's own first
-   article comes first when its title is what you asked for */
-function mergeWeb(lists,st){var by={},out=[],words=LV.words(st.q);
-  lists.forEach(function(L){L.items.forEach(function(x,i){var k=LV.cleanUrl(x.url).replace(/^https?:\/\/(www\.)?/,"").replace(/\/$/,"").toLowerCase()||x.id;
-    if(st.urls[k])return;var sc=1/(6+i);if(by[k]){by[k].score+=sc;if(!by[k].thumb&&x.thumb)by[k].thumb=x.thumb;if(!by[k].snippet&&x.snippet)by[k].snippet=x.snippet;return;}
-    x.score=sc;x.key=k;by[k]=x;out.push(x);});});
-  out.forEach(function(x){var t=LV.fold(x.title),n=0;words.forEach(function(w){if(t.indexOf(w)>=0)n++;});x.score+=words.length?(n/words.length)*.04:0;
-    if(x.src==="wikipedia"&&words.length&&LV.fold(x.title).replace(/[^\p{L}\p{N}]+/gu," ").trim()===words.join(" "))x.score+=.5;
-    if(LV.S.safe&&/\b(porn|xxx|nsfw)\b/i.test(x.title+" "+x.url))x.score=-1;
-    /* build 146: a reliable source counts a little more; an ad-like link comes after the rest, or is left out (Display, Search) */
-    var tr=x.vet&&x.vet.trust;x.ad=tr==="ad";if(tr==="high")x.score+=.03;else if(tr==="medium")x.score+=.015;else if(x.ad&&LV.S.adLinks==="hide")x.score=-1;
-    /* build 146: a place whose name is the words asked comes first */
-    if(x.kind==="place"&&words.length&&LV.fold(x.title).replace(/[^\p{L}\p{N}]+/gu," ").trim()===words.join(" "))x.score+=.2;});
-  st.hidden=(st.hidden||0)+out.filter(function(x){return x.score<0&&x.vet&&x.vet.trust==="ad";}).length;
-  out=out.filter(function(x){return x.score>=0;});out.sort(function(a,b){return (a.ad?1:0)-(b.ad?1:0)||b.score-a.score;});out.forEach(function(x){st.urls[x.key]=1;});return out;}
+/* the web's lists made into one, best first, by rank.js; what Display, Search asks to be left out is left out here, and counted */
+function mergeWeb(lists,st){var words=LV.words(st.q),hid=0;
+  var kept=lists.map(function(L){return {src:L.src,items:L.items.filter(function(x){
+    if(LV.S.safe&&/\b(porn|xxx|nsfw)\b/i.test(x.title+" "+x.url))return false;
+    if(x.vet&&x.vet.trust==="ad"&&LV.S.adLinks==="hide"){hid++;return false;}return true;})};});
+  st.hidden=(st.hidden||0)+hid;
+  var out=LV.rank.merge(kept,st.q,{seen:st.urls,room:st.tab.n||LV.perPage()});
+  /* build 146: a place whose name is the words asked comes first */
+  var name=words.join(" "),first=out.filter(function(x){return x.kind==="place"&&words.length&&LV.fold(x.title).replace(/[^\p{L}\p{N}]+/gu," ").trim()===name;});
+  if(first.length)out=first.concat(out.filter(function(x){return first.indexOf(x)<0;}));
+  out.forEach(function(x){st.urls[x.key]=1;});return out;}
 /* make sure the stream holds what page p shows */
 Q.page=function(st,p,onStep){var per=st.tab.n||LV.perPage(),need=p*per;
   function step(){if(st.items.length>=need)return Promise.resolve(st);if(st.srcs.every(function(s){return st.done[s];}))return Promise.resolve(st);

@@ -30,7 +30,7 @@ CARRIED = ["wordnet-lex.txt", "scowl-words.txt", "citeproc.js", "pdf.min.js", "p
            # build 132: Carpe Diem's pass 1047 for Fontes (a saved source can be corrected), laid into Fontes as it opens
            "fontes_edit_1047.js"]
 
-SCRIPTS = ["i18n/ht.js", "i18n/panels.js", "core.js", "answers.js", "weather.js", "web.js", "scholar.js", "offline.js", "search.js", "ui.js", "ui2.js", "status.js", "travel.js", "interpres.js", "facts.js", "seal3d.js", "seal_options.js", "support.js", "side.js", "emoji_pics.js", "schedae.js", "edit.js", "tips.js", "dropdown.js", "fontes_core.js", "fontes.js", "desk.js", "studio.js", "panels_lang.js", "edition_app.js", "app.js"]
+SCRIPTS = ["i18n/ht.js", "i18n/panels.js", "core.js", "answers.js", "weather.js", "web.js", "scholar.js", "offline.js", "linked.js", "rank.js", "search.js", "ui.js", "ui2.js", "status.js", "travel.js", "interpres.js", "facts.js", "seal3d.js", "seal_options.js", "support.js", "side.js", "emoji_pics.js", "schedae.js", "edit.js", "tips.js", "dropdown.js", "fontes_core.js", "fontes.js", "desk.js", "studio.js", "panels_lang.js", "edition_app.js", "app.js"]
 FACES = [  # family, file, weight, style
     ("Clavis Cormorant", "cormorant-500.woff2", 500, "normal"),
     ("Clavis Cormorant", "cormorant-500i.woff2", 500, "italic"),

@@ -79,6 +79,7 @@ function SOURCES(){var y=new Date().getFullYear();return [
   ["web","wikipedia","Wikipedia","wikipedia",function(){return "https://"+wl()+".wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json&formatversion=2&origin=*";}],
   ["web","ddg","DuckDuckGo","ddg","https://api.duckduckgo.com/?q=astrolabe&format=json&no_html=1&skip_disambig=1"],
   ["web","marginalia","Marginalia","marginalia","https://api2.marginalia-search.com/search?query=astrolabe&count=1&dc=2",function(){return {"API-Key":LV.S.marginaliaKey||"public"};}],
+  ["web","mwmbl","Mwmbl","mwmbl","https://api.mwmbl.org/api/v1/search/?s=astrolabe"],
   ["web","stackexchange","Stack Exchange","stackexchange","https://api.stackexchange.com/2.3/search?order=desc&sort=relevance&intitle=astrolabe&site=stackoverflow&pagesize=1"],
   ["web","github","GitHub","github","https://api.github.com/search/repositories?q=astrolabe&per_page=1"],
   /* build 146: the whole web, when she has connected it (Display, Search); asked through the app, as a search asks them */

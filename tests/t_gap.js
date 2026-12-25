@@ -40,7 +40,7 @@ function ok(c, m) { if (c) { pass++; console.log('  ok  ' + m); } else { fail++;
   await p.keyboard.press('Escape');
 
   // ---- related searches ----
-  await p.evaluate(() => LV.go('search', { q: 'lantern' })); await p.waitForSelector('#related', { timeout: 15000 }).catch(() => {});
+  await p.evaluate(() => LV.go('search', { q: 'lantern' })); await p.waitForSelector('#related', { timeout: 15000 }).catch(() => {}); await p.waitForFunction(() => { const r = document.getElementById('results'); return r && r.getAttribute('aria-busy') === 'false' && document.querySelector('#related .key'); }, null, { timeout: 15000 }).catch(() => {});   // every source has answered
   const rel = await p.evaluate(() => [...document.querySelectorAll('#related .key')].map(k => k.textContent));
   ok(rel.length >= 2 && rel.includes('Paper lantern') && !rel.some(r => r.toLowerCase() === 'lantern'), 'related searches at the foot of the first page: ' + rel.join(', '));
   await p.click('#related .key'); await p.waitForTimeout(400);

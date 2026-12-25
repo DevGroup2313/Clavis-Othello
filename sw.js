@@ -4,7 +4,7 @@
    Nothing is ever sent anywhere by this file. */
 /* build 128: the keep's names come from the build (tools/build.py): "clavis" for the full Clavis, "clavis-sample" and "clavis-committee" for
    the editions; a keeper lets go only of its own older keeps (its name and a fingerprint), never another edition's or the pictures */
-const NAME = "clavis", CACHE = NAME + "-774f138820", PICS = NAME + "-pictures", MINE = new RegExp("^" + NAME + "-[0-9a-f]{10}$");
+const NAME = "clavis", CACHE = NAME + "-ecaf54e194", PICS = NAME + "-pictures", MINE = new RegExp("^" + NAME + "-[0-9a-f]{10}$");
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/seal-32.png", "icons/seal-night-32.png", "icons/seal-192.png", "icons/seal-512.png",
   "icons/seal-maskable-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

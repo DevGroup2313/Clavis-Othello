@@ -58,6 +58,42 @@ def("marginalia",{name:"Marginalia",about:["An independent, non-commercial index
     return LV.fetch("https://api2.marginalia-search.com/search?query="+encodeURIComponent(q)+"&count="+n+"&page="+(o.page||1)+"&dc=2"+(LV.S.safe?"&nsfw=1":""),{name:"Marginalia",headers:{"API-Key":key},timeout:12000})
       .then(function(d){return {items:(d&&d.results||[]).map(function(r){return res({src:"marginalia",title:r.title,url:r.url,snippet:r.description});})};});}});
 
+/* Clavis Othello: two more free, open ways into the web, and the news Clavis's own service gathers. rank.js puts every answer in order. */
+def("mwmbl",{name:"Mwmbl",about:["A free, non-profit index of the open web, made by volunteers, without ads.","Un index libre et à but non lucratif du web ouvert, fait par des bénévoles, sans publicité."],
+  tabs:["all","web"],run:function(q,o){if((o.page||1)>1)return Promise.resolve({items:[]});   /* it gives all it has at once */
+    function txt(l){return (l||[]).map(function(x){return x.value;}).join("");}
+    return LV.fetch("https://api.mwmbl.org/api/v1/search/?s="+encodeURIComponent(q),{name:"Mwmbl",timeout:12000}).then(function(d){
+      return {items:(Array.isArray(d)?d:[]).slice(0,60).map(function(r){return res({src:"mwmbl",title:txt(r.title),url:r.url,snippet:txt(r.extract)});})};});}});
+
+/* The official site of what a search names ("nasa"), or begins with ("sqlite full text search"): Wikipedia's exact title for the name,
+   and the address Wikidata's editors keep for it (P856). It is not a guess: without an exact title and a recorded address, nothing is given. */
+W.officialNames=function(q){var w=LV.fold(q).split(/[^\p{L}\p{N}.+#-]+/u).filter(Boolean),out=[w.join(" ")],bare=LV.rank.named(w).join(" ");if(!w.length)return [];
+  if(bare&&bare!==out[0]&&bare.split(" ").length<w.length)out.push(bare);
+  if(!LV.rank.small(w[0])||w[0]==="the")for(var n=Math.min(w.length-1,6);n>0;n--)if(!LV.rank.small(w[n-1])&&(n>1||w[0].length>2))out.push(w.slice(0,n).join(" "));
+  return out.filter(function(x,i){return x&&out.indexOf(x)===i;});};
+def("official",{name:T("Official sites (Wikidata)","Sites officiels (Wikidata)","Sit ofisyèl (Wikidata)"),about:["The official website of what you name, as Wikidata records it.","Le site officiel de ce que vous nommez, tel que Wikidata le consigne."],
+  tabs:["all","web"],run:function(q,o){var none={items:[]},names=W.officialNames(q);if((o.page||1)>1||!names.length||names[0].length<2||q.length>120)return Promise.resolve(none);var lang=LV.wikiLang();
+    function cap(t){return t.split(" ").map(function(w,i){return i&&LV.rank.small(w)?w:w.charAt(0).toUpperCase()+w.slice(1);}).join(" ");}
+    function forms(n){return [n.charAt(0).toUpperCase()+n.slice(1),cap(n),n.toUpperCase()];}
+    var titles=[];names.forEach(function(n){forms(n).forEach(function(t){if(titles.indexOf(t)<0&&titles.length<48)titles.push(t);});});
+    return LV.fetch("https://"+lang+".wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&redirects=1&prop=pageprops&ppprop=wikibase_item%7Cdisambiguation&titles="+titles.map(encodeURIComponent).join("%7C"),{name:"Wikipedia",headers:UA}).then(function(d){
+      var k=d&&d.query||{},to={},page={};(k.normalized||[]).concat(k.redirects||[]).forEach(function(r){to[r.from]=r.to;});(k.pages||[]).forEach(function(p){page[p.title]=p;});
+      var found=[];names.forEach(function(n,i){forms(n).some(function(t){for(var j=0;j<3&&to[t];j++)t=to[t];var p=page[t],pp=p&&p.pageprops;
+        if(pp&&pp.wikibase_item&&!("disambiguation" in pp)){found.push({q:pp.wikibase_item,title:t,part:LV.rank.named(LV.fold(q).split(/[^\p{L}\p{N}.+#-]+/u).filter(Boolean)).length>LV.rank.named(n.split(" ")).length});return true;}return false;});});
+      if(!found.length)return none;
+      return LV.fetch("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims&ids="+found.map(function(x){return x.q;}).filter(function(x,i,a){return a.indexOf(x)===i;}).slice(0,8).join("%7C"),{name:"Wikidata",headers:UA}).then(function(e){
+        for(var i=0;i<found.length;i++){var ent=e&&e.entities&&e.entities[found[i].q],cl=(ent&&ent.claims&&ent.claims.P856||[]).filter(function(s){return s.rank!=="deprecated"&&s.mainsnak&&s.mainsnak.datavalue&&!(s.qualifiers&&s.qualifiers.P582);});
+          var best=cl.filter(function(s){return s.rank==="preferred";})[0]||cl[0];if(!best)continue;
+          return {items:[res({src:"official",official:found[i].part?"part":true,title:found[i].title,url:best.mainsnak.datavalue.value,snippet:T("Official website, as Wikidata records it","Site officiel, tel que Wikidata le consigne","Sit ofisyèl, jan Wikidata anrejistre l")})]};}
+        return none;});});}});
+
+/* News from Clavis's own service (news feeds and GDELT's 15-minute files), where the app offers it. Only headlines, outlets and times. */
+def("reports",{name:T("News reports","Articles de presse","Rapò nouvèl"),about:["Recent reports from news feeds and GDELT, gathered by Clavis on this computer. Headlines and links only.","Articles récents des fils de presse et de GDELT, réunis par Clavis sur cet ordinateur. Titres et liens seulement."],
+  ready:function(){return !!(window.pywebview&&window.pywebview.api&&window.pywebview.api.reports);},
+  tabs:["news"],run:function(q,o){if((o.page||1)>1)return Promise.resolve({items:[]});
+    return Promise.resolve(window.pywebview.api.reports(q,30,o.f&&o.f.when||null)).then(function(d){if(d&&d.error&&!(d.items||d.reports||d.results))throw new Error(d.error);
+      return {items:((d&&(d.items||d.reports||d.results))||[]).map(function(r){return res({src:"reports",kind:"news",title:r.title,url:r.url,snippet:[r.site||r.outlet||r.domain,r.country,r.language].filter(Boolean).join(" · "),date:r.date||r.published,vet:{label:T("News","Presse"),trust:"low"}});})};});}});
+
 def("wikipedia",{name:"Wikipedia",about:["The free encyclopaedia: background to begin from, not evidence to end on.","L’encyclopédie libre : un contexte pour commencer, pas une preuve pour conclure."],
   tabs:["all","web","wikipedia"],run:function(q,o){var lang=LV.wikiLang(),n=o.n||10,off=((o.page||1)-1)*n;
     var u="https://"+lang+".wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&generator=search&gsrsearch="+encodeURIComponent(q)+"&gsrlimit="+n+"&gsroffset="+off+

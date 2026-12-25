@@ -964,3 +964,22 @@ research window for X and TikTok opens from Othello and its sign-ins stay in Oth
 - Tests: python3 -I tests/t_news.py (54 checks), tests/t_gdelt_files.py (37), tests/t_research.py (15), tests/t_service.py (27), tests/t_web_get.py (11),
   all with no network. Commits carry [skip ci]: the workflow in .github/workflows builds and replaces the
   "Clavis for Mac" release, which is left for you to choose.
+
+## Clavis Othello, the app (added 25 December 2026, branch claude/clavis-othello)
+
+Made with the author's permission for Othello. Clavis-Mac itself is not changed, and tools/make_apps.py was not run.
+
+- **platforms/othello/clavis_othello.py** is the program. `--plugin --folder F --port P` runs it inside Othello: no
+  window, its page and its service on 127.0.0.1, its key from the environment, and it ends when Othello does (its
+  input closes). Without `--plugin` it opens its own window, as Clavis does, with its own folder and address (42081).
+  It runs Clavis's own code: platforms/desktop/app.py with this app's name filled in, service.py and research.py.
+- **platforms/othello/bridge.js** gives the page, inside Othello, the few calls it had from its window: save a file, ask
+  the search services Clavis allows, dark or light, what app this is, and the news reports kept here. Opening another
+  window or browser is not among them.
+- **POST /v1/open** {"url"} (service 5): checks a link (web pages only; no address on this computer or the local
+  network, no password in it) and gives it back for Othello's Clavis tab to open. Every link in an Othello event goes this way.
+- **The order of results** (src/rank.js): the answers of Wikipedia, Marginalia, Mwmbl (a free, non-profit index), the
+  official site Wikidata records and, for news, the reports kept here are read again against the words asked. No model:
+  only counts (the notes at the top of the file say which). **src/linked.js** holds the 20,000 sites most linked to, from
+  The Majestic Million (CC BY 3.0); `python3 tools/linked.py` renews it.
+- **Tests**: tests/t_rank.js (Node, no page), tests/t_othello.py (the program, no network), t_service.py (the /v1/open ability).
