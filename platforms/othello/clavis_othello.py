@@ -9,7 +9,8 @@ and never waits long for an answer, so if this program stops or hangs, Othello c
 
 What it does: everything Clavis's page does (its search, its library, its rooms), and what Othello's pipeline asks:
 the news search across outlets with GDELT's 15-minute files, reading a page (robots.txt honoured), checking a link
-before it is opened, and research windows with a "Save to Othello" panel. No AI is used in any of it.
+before it is opened, research windows with a "Save to Othello" panel, and Othello Social's connectors (social/), which
+name a platform's own search page and put one saved post in a common form. No AI is used in any of it.
 
 It is made of Clavis's own parts, unchanged: clavis.html (the page), platforms/desktop/app.py (the browser window, the
 Save dialog, Brave Search and SearXNG), service.py and research.py. Only its name, data folder and address differ, so
@@ -77,6 +78,7 @@ class Page:
         self.app, self.service, self.where, self.folder = app, service, where, folder
         self.key = secrets.token_urlsafe(32)
         self.window = None
+        self.social, self.social_problem = None, ""       # Othello Social's connectors (platforms/othello/social)
         self._html = None
 
     def names(self) -> tuple:
@@ -221,6 +223,8 @@ def handler(service, page: Page):
                     return self._send(400, {"error": "the request is not JSON"})
                 service.STATE["browse"] = ask_othello_to_browse if is_open and os.environ.get("CLAVIS_OTHELLO_WINDOW") else None
                 return self._send(200, {"browse": service.STATE["browse"] is not None})
+            if self.path.startswith("/v1/social/"):
+                return self._social(self.path[len("/v1/social/"):])
             if not self.path.startswith("/bridge/"):
                 return Service.do_POST(self)
             origin = "http://" + (self.headers.get("Host") or "")
@@ -237,6 +241,27 @@ def handler(service, page: Page):
                 return self._send(400, {"error": str(e)[:200]})
             except Exception as e:
                 return self._send(502, {"error": str(e)[:200]})
+
+        def _social(self, what: str):
+            """Othello Social's three questions. What a connector refuses is said in words (422), like Clavis's own refusals."""
+            if not self._allowed():
+                return self._send(403, {"error": "not allowed"})
+            if page.social is None:
+                return self._send(502, {"error": "Othello Social could not be loaded (%s)." % page.social_problem})
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._send(400, {"error": "the request is not JSON"})
+            try:
+                return self._send(200, page.social.answer(what, body, service.STATE["agent"], service._ssl_context()))
+            except KeyError:
+                return self._send(404, {"error": "not found"})
+            except ValueError as e:                # NotAPost is one of these
+                return self._send(422, {"refused": str(e), "not_a_post": isinstance(e, page.social.NotAPost)})
+            except Exception as e:
+                return self._send(502, {"error": "This connector failed (%s)." % type(e).__name__})
 
     return Handler
 
@@ -292,6 +317,10 @@ def start(where: str, folder: str, port: int, gdelt: dict | None, key: str | Non
         os.makedirs(folder, mode=0o700, exist_ok=True)
     service = load("clavis_othello_service", os.path.join(DESKTOP, "service.py"))
     page = Page(app, service, where, folder)
+    try:
+        page.social = load("clavis_othello_social", os.path.join(HERE, "social", "__init__.py"))
+    except Exception as e:                 # Othello Social may fail as a whole; Clavis goes on without it
+        page.social, page.social_problem = None, "%s: %s" % (type(e).__name__, str(e)[:200])
     service.Handler = handler(service, page)
     info = service.start(folder, agent="ClavisOthello/" + build_number(), port=port, gdelt_files=gdelt, key=key, browse=None)
     return app, service, page, info

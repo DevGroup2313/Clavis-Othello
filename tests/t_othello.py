@@ -39,6 +39,14 @@ try:
     ok(code == 200 and json.loads(body)["url"] == "https://paper.example/a?x=1", "a link is checked and given back to open")
     bad = ["file:///etc/passwd", "javascript:alert(1)", "http://127.0.0.1:%d/v1/status" % port, "https://user:pw@paper.example/", "data:text/html,x"]
     ok(all(ask(base + "/v1/open", {"url": u}, **K)[0] in (400, 422) for u in bad), "a file, a script, this computer and an address with a password are refused")
+    code, body, _h = ask(base + "/v1/social/platforms", {}, **K)
+    ok(code == 200 and [x["id"] for x in json.loads(body)["platforms"] if x["ready"]] == ["x", "tiktok", "youtube"], "Othello Social's three connectors are there")
+    ok(json.loads(ask(base + "/v1/social/search", {"platform": "x", "words": "harbour storm"}, **K)[1])["url"].startswith("https://x.com/search?q=harbour%20storm"), "a search is an address of the platform's own")
+    got = json.loads(ask(base + "/v1/social/post", {"url": "https://twitter.com/a/status/7?s=1", "title": "a on X / X", "selected": "words"}, **K)[1])
+    ok((got["number"], got["url"], got["author"]) == ("7", "https://x.com/a/status/7", "@a"), "a post comes back in the common form")
+    code, body, _h = ask(base + "/v1/social/post", {"url": "https://x.com/a"}, **K)
+    ok(code == 422 and json.loads(body)["not_a_post"] is True and "one post" in json.loads(body)["refused"], "what is not a post is refused, with the reason")
+    ok(ask(base + "/v1/social/platforms", {}, **{**K, "X-Clavis-Key": "wrong"})[0] == 403 and ask(base + "/v1/social/other", {}, **K)[0] == 404, "without the key, or for anything else, there is no answer")
     pk = re.search(r'"([\w-]{43})"', page).group(1)
     B = {"X-Page-Key": pk, "Origin": base, "Content-Type": "application/json"}
     ok(json.loads(ask(base + "/bridge/app_info", [], **B)[1])["value"]["where"] == "tab", "the page's own calls work with the page's key")
