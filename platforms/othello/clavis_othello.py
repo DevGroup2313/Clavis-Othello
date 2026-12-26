@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import types
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -82,7 +83,7 @@ class Page:
         self._html = None
 
     def names(self) -> tuple:
-        return PAGE_CALLS + (("browse", "open_url", "read_clipboard", "write_clipboard") if self.where == "window" else ())
+        return PAGE_CALLS + (("browse", "open_url", "read_clipboard", "write_clipboard") if self.where == "window" else ("save_post",))
 
     def html(self) -> bytes:
         if self._html is None:
@@ -127,6 +128,14 @@ class Page:
             return {"results": [], "note": "GDELT's 15-minute files are off"}
         got = files.search(" ".join(str(q or "").split())[:300], start, end, max(1, min(int(n or 20), 50)))
         return {"results": got, "note": None if files.coverage()[2] else "still being downloaded"}
+
+    def do_save_post(self, post):
+        """A result kept, with one press, in Othello's Saved posts window. Only its address, title, source and date go."""
+        post = post if isinstance(post, dict) else {}
+        got = ask_othello("save", {k: str(post.get(k) or "")[:2000] for k in ("url", "title", "source", "date")})
+        if got is None:
+            raise ValueError("Othello did not answer, so this was not saved.")
+        return got
 
     def do_browse(self, url, lang="en"):
         return self.app.browse(url, lang)
@@ -266,18 +275,31 @@ def handler(service, page: Page):
     return Handler
 
 
-def ask_othello_to_browse(url: str, capture: dict | None) -> bool:
-    """A research window belongs to Othello's own window system, so the plugin asks Othello to open it. The address and
-    key come from Othello, in the environment, and only an address on this computer is ever used."""
+def ask_othello(what: str, body: dict) -> dict | None:
+    """Asks Othello for one of the two things it offers the plugin: "browse" and "save". The address and key come from
+    Othello, in the environment, and only an address on this computer is ever used. None: there was no answer."""
     to, key = os.environ.get("CLAVIS_OTHELLO_WINDOW") or "", os.environ.get("CLAVIS_OTHELLO_WINDOW_KEY") or ""
     if not to.startswith("http://127.0.0.1:"):
-        return False
-    req = urllib.request.Request(to, data=json.dumps({"url": url, "capture": capture}).encode("utf-8"), method="POST",
+        return None
+    req = urllib.request.Request(to.rsplit("/", 1)[0] + "/" + what, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "X-Plugin-Key": key})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=15) as r:
-            return bool(json.loads(r.read()).get("opened"))
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            raise ValueError(str(json.loads(e.read()).get("error") or "Othello refused.")) from None
+        except (AttributeError, json.JSONDecodeError):
+            return None
     except (OSError, ValueError):
+        return None
+
+
+def ask_othello_to_browse(url: str, capture: dict | None) -> bool:
+    """A research window belongs to Othello's own window system, so the plugin asks Othello to open it."""
+    try:
+        return bool((ask_othello("browse", {"url": url, "capture": capture}) or {}).get("opened"))
+    except ValueError:
         return False
 
 

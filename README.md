@@ -20,6 +20,10 @@ citeproc-js, the CSL styles, PDF.js and the fonts) keep them: see `vendor/` and 
 > It also holds Othello Social's connectors for X, TikTok and YouTube (`platforms/othello/social`). They give a platform's
 > own search address and turn a post's link into one form. When asked, they read the platform's public embed address once
 > for a saved post. They need no key, and they do not read search results.
+>
+> Inside Othello a result has a "Save post" key, and Othello's Saved posts window has its page here (`platforms/othello/saved`).
+> That window and the sticky notes are moved and sized by the same code, `src/floating.js`, taken out of `src/schedae.js`
+> without changing what a note does. `tools/build.py` copies it, and the note's look, for the window.
 
 A search engine in the family of Carpe Diem, The Forge, Ingenium and Inkwell, with no AI anywhere in it. Its seal is a
 gold key whose bow holds the family's four-pointed star, on an ivory face in a slim onyx bezel (onyx and gold by

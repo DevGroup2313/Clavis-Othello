@@ -403,10 +403,15 @@ UI.resultCard=function(x,q){var words=LV.words(q),kept=LV.lib.has(x.wiki?"w:"+x.
     h("h3",null,a),x.snippet?h("p.snip",null,LV.hl(x.snippet,words,400)):null,
     h("div.meta",null,[UI.badge(x.vet&&x.vet.trust,x.vet&&x.vet.label),h("span",{text:T("via ","via ")+LV.search.srcName(x.src)}),x.date?h("span",{text:"· "+UI.when(x.date)}):null]),
     h("div.acts",null,[x.wiki?UI.key(T("Read here","Lire ici"),function(){LV.go("read",{wiki:x.wiki.title,lang:x.wiki.lang});},"tiny primary"):null,
-      UI.keepKey(x,q),UI.key(T("Later","Plus tard"),function(){LV.later.add({url:x.url,title:x.title,q:q,from:"result"});LV.toast(T("Put aside for later. It waits on the home page.","Mis de côté. Il vous attend sur la page d’accueil."));},"tiny"),
+      UI.keepKey(x,q),UI.savedKey(x),UI.key(T("Later","Plus tard"),function(){LV.later.add({url:x.url,title:x.title,q:q,from:"result"});LV.toast(T("Put aside for later. It waits on the home page.","Mis de côté. Il vous attend sur la page d’accueil."));},"tiny"),
       x.also?UI.link(x.also.label,x.also.url,"tiny"):null,
       UI.link(T("Old copy","Copie ancienne"),"https://web.archive.org/web/2/"+x.url,"tiny ghost")])]);
   return card;};
+/* CLAVIS OTHELLO: inside Othello, one press puts a result in Othello's Saved posts window (platforms/othello/saved) */
+UI.savedKey=function(x){var CO=window.ClavisOthello,url=x.doi?UI.doiUrl(x.doi):x.url;if(!CO||CO.where==="window"||!/^https?:/i.test(url||""))return null;
+  var k=UI.key(T("Save post","Enregistrer","Anrejistre"),function(){k.disabled=true;
+    window.pywebview.api.save_post({url:url,title:x.title||"",source:x.site||x.venue||LV.host(url),date:x.date||(x.year?String(x.year):"")}).then(function(r){k.textContent=r&&r.already?T("Already saved","Déjà enregistré","Deja anrejistre"):T("✓ Saved","✓ Enregistré","✓ Anrejistre");},
+      function(e){k.disabled=false;LV.toast(String(e&&e.message||e));});},"tiny",{"data-tip":T("Puts it in Othello’s Saved posts window","L’ajoute à la fenêtre Saved posts d’Othello","Mete l nan fenèt Saved posts Othello a")});return k;};
 UI.keepKey=function(x,q){var id=x.kind==="paper"?x.id:x.wiki?"w:"+x.wiki.lang+":"+x.wiki.title:"u:"+x.url,has=LV.lib.has(id);
   var k=UI.key(has?T("✓ Kept","✓ Gardé"):T("Keep","Garder"),function(){if(LV.lib.has(id)){LV.lib.remove(id).then(function(){k.textContent=T("Keep","Garder");k.setAttribute("aria-pressed","false");var c=k.closest(".res");if(c)c.classList.remove("kept");LV.toast(T("Taken out of your library.","Retiré de votre bibliothèque."));});return;}
     k.disabled=true;k.textContent=T("Keeping…","Je garde…");LV.lib.keep(x,q).then(function(){k.disabled=false;k.textContent=T("✓ Kept","✓ Gardé");k.setAttribute("aria-pressed","true");var c=k.closest(".res");if(c)c.classList.add("kept");
@@ -423,7 +428,7 @@ UI.paperCard=function(x,q){var id=UI.paperId(x);UI.papers.set(id,x);var words=LV
     h("div.src",null,[UI.badge(x.vet.trust,x.vet.label),x.oa?h("span.badge.oa",{text:T("Free to read","Libre accès")}):null,x.preprint?null:h("span.badge.plain",{text:LV.scholar.typeName(x.type)})]),
     h("h3",null,h("a",{href:"#/paper?id="+encodeURIComponent(id)},LV.hl(x.title,words))),authors,abs,more,
     h("div.meta",null,[x.cites?h("span",{text:T("Cited by ","Cité par ")+LV.num(x.cites)}):null,h("span",{text:(x.cites?"· ":"")+T("Found in ","Trouvé dans ")+(x.srcs||[x.src]).map(LV.search.srcName).join(", ")})]),
-    h("div.acts",null,[UI.key(T("Cite","Citer"),function(){UI.cite([x]);},"tiny primary"),UI.keepKey(x,q),
+    h("div.acts",null,[UI.key(T("Cite","Citer"),function(){UI.cite([x]);},"tiny primary"),UI.keepKey(x,q),UI.savedKey(x),
       x.pdf?UI.link("PDF",x.pdf,"tiny"):x.oaUrl?UI.link(T("Read it free","Lire gratuitement"),x.oaUrl,"tiny"):null,
       x.doi?UI.link("DOI",UI.doiUrl(x.doi),"tiny ghost"):x.url?UI.link(T("Open","Ouvrir"),x.url,"tiny ghost"):null,
       UI.libKey(x,"tiny"),

@@ -188,30 +188,8 @@ function card(n,born){
   /* build 146: a note never grows past the foot of the window; from there its words scroll inside it, following the pen (follow) */
   el.__fit=function(){var top=el.getBoundingClientRect().top;el.style.maxHeight=Math.max(120,Math.round((window.innerHeight||800)-Math.max(0,top)-14))+"px";more(body);};
   setTimeout(el.__fit,0);
-  /* the corner grows the note */
-  var corner=h("div.sn-resize",{title:T("Resize","Redimensionner","Chanje gwosè")}),rz=null;
-  corner.addEventListener("pointerdown",function(e){e.preventDefault();rz={sx:e.clientX,sy:e.clientY,ow:el.offsetWidth,oh:el.offsetHeight};try{corner.setPointerCapture(e.pointerId);}catch(x){}});
-  corner.addEventListener("pointermove",function(e){if(!rz)return;n.w=Math.max(150,rz.ow+(e.clientX-rz.sx));n.h=Math.max(120,rz.oh+(e.clientY-rz.sy));el.style.width=n.w+"px";el.style.height=n.h+"px";});
-  corner.addEventListener("pointerup",function(){if(rz){rz=null;save();}});corner.addEventListener("pointercancel",function(){rz=null;});
-  el.appendChild(corner);
-  /* every edge grows it too (Carpe Diem's edges: four sides and three corners) */
-  [["n","ns-resize"],["s","ns-resize"],["e","ew-resize"],["w","ew-resize"],["ne","nesw-resize"],["sw","nesw-resize"],["nw","nwse-resize"]].forEach(function(g){
-    var k=g[0],edge=h("div.cd-sn-edge.cd-sn-edge-"+k,{"aria-hidden":"true"}),on=null;edge.style.cursor=g[1];
-    edge.addEventListener("pointerdown",function(e){e.preventDefault();e.stopPropagation();var r=el.getBoundingClientRect();on={sx:e.clientX,sy:e.clientY,x:n.x,y:n.y,w:r.width,h:r.height};try{edge.setPointerCapture(e.pointerId);}catch(x){}});
-    edge.addEventListener("pointermove",function(e){if(!on)return;var dx=e.clientX-on.sx,dy=e.clientY-on.sy,x=on.x,y=on.y,w=on.w,hh=on.h;
-      if(k.indexOf("e")>=0)w=on.w+dx;if(k.indexOf("w")>=0){w=on.w-dx;x=on.x+dx;}if(k.indexOf("s")>=0)hh=on.h+dy;if(k.indexOf("n")>=0){hh=on.h-dy;y=on.y+dy;}
-      if(w<150){if(k.indexOf("w")>=0)x-=150-w;w=150;}if(hh<120){if(k.indexOf("n")>=0)y-=120-hh;hh=120;}
-      n.w=Math.round(w);n.h=Math.round(hh);n.x=Math.max(0,Math.round(x));n.y=Math.max(0,Math.round(y));
-      el.style.width=n.w+"px";el.style.height=n.h+"px";el.style.left=n.x+"px";el.style.top=n.y+"px";});
-    function up(){if(on){on=null;save();}}edge.addEventListener("pointerup",up);edge.addEventListener("pointercancel",up);el.appendChild(edge);});
-  /* the top carries the note anywhere on the page */
-  var drag=null,frame=0;
-  grip.addEventListener("pointerdown",function(e){drag={sx:e.clientX,sy:e.clientY,ox:n.x||90,oy:n.y||100};try{grip.setPointerCapture(e.pointerId);}catch(x){}grip.style.cursor="grabbing";el.classList.add("sn-dragging");});
-  grip.addEventListener("pointermove",function(e){if(!drag)return;if(!(e.buttons&1)&&e.pointerType==="mouse"){drag=null;grip.style.cursor="";el.classList.remove("sn-dragging");return;}
-    n.x=Math.max(0,Math.min(drag.ox+(e.clientX-drag.sx),innerWidth-214));n.y=Math.max(0,Math.min(drag.oy+(e.clientY-drag.sy),innerHeight-164));
-    if(frame)return;frame=requestAnimationFrame(function(){frame=0;el.style.left=n.x+"px";el.style.top=n.y+"px";});});
-  function drop(){if(drag){drag=null;grip.style.cursor="";el.classList.remove("sn-dragging");save();}}
-  grip.addEventListener("pointerup",drop);grip.addEventListener("pointercancel",drop);
+  /* its corner and edges grow it, its top carries it (src/floating.js, which Othello's Saved posts window uses too) */
+  LV.floating(el,n,{grip:grip,corner:h("div.sn-resize",{title:T("Resize","Redimensionner","Chanje gwosè")}),save:function(){save();}});
   /* where it stands: on the page, never off it */
   var x=Math.max(0,Math.min(n.x||90,innerWidth-214)),y=Math.max(0,Math.min(n.y||100,innerHeight-164));
   if((n.x||0)>innerWidth-60||(n.y||0)>innerHeight-60){var i=list.indexOf(n);if(i<0)i=0;x=90+(i%5)*20;y=100+(i%5)*20;}

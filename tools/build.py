@@ -30,7 +30,7 @@ CARRIED = ["wordnet-lex.txt", "scowl-words.txt", "citeproc.js", "pdf.min.js", "p
            # build 132: Carpe Diem's pass 1047 for Fontes (a saved source can be corrected), laid into Fontes as it opens
            "fontes_edit_1047.js"]
 
-SCRIPTS = ["i18n/ht.js", "i18n/panels.js", "core.js", "answers.js", "weather.js", "web.js", "scholar.js", "offline.js", "linked.js", "rank.js", "search.js", "ui.js", "ui2.js", "status.js", "travel.js", "interpres.js", "facts.js", "seal3d.js", "seal_options.js", "support.js", "side.js", "emoji_pics.js", "schedae.js", "edit.js", "tips.js", "dropdown.js", "fontes_core.js", "fontes.js", "desk.js", "studio.js", "panels_lang.js", "edition_app.js", "app.js"]
+SCRIPTS = ["i18n/ht.js", "i18n/panels.js", "core.js", "answers.js", "weather.js", "web.js", "scholar.js", "offline.js", "linked.js", "rank.js", "search.js", "ui.js", "ui2.js", "status.js", "travel.js", "interpres.js", "facts.js", "seal3d.js", "seal_options.js", "support.js", "side.js", "emoji_pics.js", "floating.js", "schedae.js", "edit.js", "tips.js", "dropdown.js", "fontes_core.js", "fontes.js", "desk.js", "studio.js", "panels_lang.js", "edition_app.js", "app.js"]
 FACES = [  # family, file, weight, style
     ("Clavis Cormorant", "cormorant-500.woff2", 500, "normal"),
     ("Clavis Cormorant", "cormorant-500i.woff2", 500, "italic"),
@@ -119,11 +119,48 @@ def icons():
         tile.resize((px, px), Image.LANCZOS).convert("RGB").save(os.path.join(out, name))
 
 
+def rules_of(css, wanted):
+    """The rules of a style sheet whose selectors hold one of the wanted words, with the @media and @keyframes they stand in."""
+    out, i, css = [], 0, re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    while True:
+        j = css.find("{", i)
+        if j < 0:
+            return "\n".join(out)
+        head, depth, k = css[i:j].strip(), 1, j + 1
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[k], 0)
+            k += 1
+        body, i = css[j + 1:k - 1], k
+        if head.startswith("@media"):
+            inner = rules_of(body, wanted)
+            if inner:
+                out.append(head + "{" + inner + "}")
+        elif head.startswith("@keyframes"):
+            if any(w in head for w in wanted):
+                out.append(head + "{" + body + "}")
+        elif not head.startswith("@"):
+            keep = [s.strip() for s in re.split(r",(?![^(]*\))", head) if any(w in s for w in wanted)]
+            if keep:
+                out.append(",".join(keep) + "{" + body.strip() + "}")
+
+
+def saved_window(css):
+    """Othello's Saved posts window wears the sticky note's own look and moves by the same code: both are copied from here."""
+    to = os.path.join(HERE, "platforms", "othello", "saved")
+    with open(os.path.join(to, "note.css"), "w", encoding="utf-8") as f:
+        f.write("/* Written by tools/build.py from src/clavis.css: the sticky note's own rules. Do not change it here. */\n"
+                + rules_of(css, (".sticky-note", ".cd-sn-edge", "cdSn")) + "\n")
+    with open(os.path.join(to, "floating.js"), "w", encoding="utf-8") as f:
+        f.write("/* Copied by tools/build.py from src/floating.js. Do not change it here. */\n" + read(os.path.join(SRC, "floating.js")) + "\n")
+
+
 def build(edition=None):
     """The full Clavis (edition None): writes clavis.html, sw.js and icons/. An edition (tools/editions.py): a dict with its key, its store's
     prefix, its keep's name, its names in three languages and, for a committee, its copy, who it is lent to and until when; returns the
     edition's page and its keeper, and writes nothing of the full Clavis's."""
     css = read(os.path.join(SRC, "clavis.css"))
+    if edition is None:
+        saved_window(css)
     thoughts = read(os.path.join(SHARED, "thought_cloud.html"))
     quiet = read(os.path.join(SHARED, "quiet_screen.html"))
     scripts = "\n".join(f"/* ---- {n} ---- */\n" + read(os.path.join(SRC, n)) for n in SCRIPTS)
